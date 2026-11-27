@@ -1,0 +1,15 @@
+{
+  "name": "dispatch-atlas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline PyTorch 2.13.0 Dispatcher explorer",
+  "scripts": {
+    "dev": "node scripts/serve.mjs public",
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/serve.mjs dist",
+    "test": "node --test tests/*.test.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
