@@ -12,6 +12,7 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
 
 from trace_model import parse_events, enrich, summarize
 from trace_privacy import public_package
@@ -96,8 +97,8 @@ def collect(args):
         configs += [("atlas-reference", "add-out", "strict", name) for name in ("add-scalar", "add-broadcast", "view-add-reshape")]
     else:
         configs = [(args.backend, args.profile, args.policy, args.case)]
-    cases = []
-    for backend, profile, policy, name in configs:
+    def capture(config):
+        backend, profile, policy, name = config
         with tempfile.TemporaryDirectory(prefix="atlas-case-") as directory:
             cmd = [sys.executable, str(Path(__file__).resolve()), "--worker", directory,
                    "--backend", backend, "--profile", profile, "--policy", policy, "--case", name]
@@ -109,8 +110,10 @@ def collect(args):
             case = json.loads((Path(directory) / "case.json").read_text())
             if case["torch_git"] != manifest["upstream_commit"]:
                 raise RuntimeError("Trace runtime and build manifest commits differ")
-            cases.append(case)
             print(case["id"], case["outcome"], len(case["events"]), flush=True)
+            return case
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        cases = list(pool.map(capture, configs))
     package = {"format": "dispatch-atlas-trace", "version": 2, "metadata": {
         "torch_version": "2.13.0", "build": manifest, "generated_at": datetime.now(timezone.utc).isoformat(),
         "coverage": "Five ATen Dispatcher entry points; direct C++ calls and device kernel internals are not traced",
@@ -129,6 +132,7 @@ if __name__ == "__main__":
     parser.add_argument("--build-manifest", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "public/data/traces-v2.json")
     parser.add_argument("--suite", action="store_true")
+    parser.add_argument("--jobs",type=int,choices=range(1,5),default=3,help="Isolated capture processes in parallel (1-4)")
     parser.add_argument("--case", choices=CASE_NAMES, default="add")
     parser.add_argument("--backend", choices=["cpu", "atlas-reference", "external"], default="atlas-reference")
     parser.add_argument("--profile", choices=["foundation", "add-out"], default="foundation")

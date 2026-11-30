@@ -14,8 +14,10 @@ GitHub 仓库：<https://github.com/fei-zzz/dispatch-atlas>
 - 按实际运行展开 Dispatcher 调用与 redispatch，查看 keyset、TLS、注册来源和失败位置。
 - 对照 CPU、PrivateUse1 严格模式、增加实现后的配置和显式 CPU fallback。
 - 汇总已观察到的后端缺口，排除已识别 CPU fallback 内部依赖；比较两次运行的事件计数差异。
-- 导入本地 JSON 追踪包，不上传文件、不在浏览器执行脚本。
-- 39 种场景、84 组真实运行、799 个 Dispatcher 事件；支持分类搜索、失败路径定位、调用树对比和事件深链接。
+- 网站专注于浏览预先采集的数据，不提供本地文件导入，也不在浏览器执行脚本。
+- 130 种场景、266 组真实运行、2,289 个 Dispatcher 事件；新增卷积池化、上采样、注意力、损失、排序、创建转换和原地操作。
+- 三栏工作台：左侧场景目录、中间调用树、右侧事件证据；支持分类筛选、失败路径定位、调用树对比和事件深链接。
+- 搜索分为“案例入口”和“链内算子”，默认不匹配内部依赖；名称归一化、完整词优先与无结果时的前缀匹配避免无关结果，目录和运行选择框同步切换。
 - 删除运行注册表原文；发布数据移除绝对本机路径、Python 堆栈与进程标识，CI 检查包括 gzip 分片的隐私回归。
 
 构建、采集自定义脚本和证据边界见 [trace/README.md](trace/README.md)。内置运行仅覆盖指定输入的 eager、no_grad、dense strided 场景，不输出无条件的后端必做清单。
@@ -128,6 +130,6 @@ CI 使用已提交的 PyTorch 2.13.0 数据快照，不安装 PyTorch，也不�
 - 加载后端前后两个注册快照的差异视图。
 - 绑定具体输入条件、附源码证据的 Composite 依赖标注。
 - 目标模型或工作负载的算子需求与后端覆盖差集。
-- 在明确 instrumentation 方案之后导入真实 dispatch/redispatch 轨迹。
+- 扩展训练、更多输入组合和后端能力配置的真实 dispatch/redispatch 轨迹。
 
 PyTorch 源码和元数据归 PyTorch 贡献者所有；参见 `THIRD_PARTY_NOTICES.md`。

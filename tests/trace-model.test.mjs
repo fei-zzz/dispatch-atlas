@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validatePackage, demands, compare, matchingCases, ancestorClosure} from '../public/trace-model.mjs';
+import {validatePackage, demands, compare, matchingCases, ancestorClosure, normalizeSearch} from '../public/trace-model.mjs';
 const event = (id, parent = null, extra = {}) => ({id,parent,op:'aten::sin',key:'PrivateUse1',kind:'call',boundary:'missing',status:'error',gap:true,...extra});
 const example = events => ({format:'dispatch-atlas-trace',version:2,metadata:{torch_version:'2.13.0'},cases:[{id:'one',name:'sin',backend:'atlas-reference',profile:'foundation',policy:'strict',outcome:'error',events}]});
-test('import rejects cycles, duplicates and incompatible versions', () => {
+test('bundled data validation rejects cycles, duplicates and incompatible versions', () => {
   assert.equal(validatePackage(example([event(1),event(2,1)])).cases.length,1);
   assert.throws(() => validatePackage(example([event(1,1)])));
   assert.throws(() => validatePackage(example([event(1),event(1)])));
@@ -24,7 +24,18 @@ test('node search retains ancestors without unrelated siblings',()=>{
 });
 test('catalog filters by scenario text, observed operators and backend together',()=>{
   const c={...example([event(1)]).cases[0],context:{group:'逐元素',title:'正弦',expression:'x.sin()'}};
-  assert.equal(matchingCases([c],'aten::sin','逐元素','atlas-reference').length,1);
+  assert.equal(matchingCases([c],'aten::sin','逐元素','atlas-reference','chain').length,1);
   assert.equal(matchingCases([c],'正弦','','cpu').length,0);
   assert.equal(matchingCases([c],'missing').length,0);
+});
+test('entry search excludes incidental dependencies and prioritizes exact scenario names',()=>{
+  const make=(name,expression,ops)=>({name,backend:'cpu',context:{expression},events:ops.map(op=>({op}))});
+  const list=[make('linear','F.linear(x,y)',['aten::add.Tensor']),make('add-broadcast','x + y[0]',['aten::add.Tensor']),make('add','torch.add(x,y)',['aten::add.Tensor']),make('addmm','torch.addmm(x,y,z)',['aten::addmm'])];
+  assert.deepEqual(matchingCases(list,'add').map(c=>c.name),['add','add-broadcast']);
+  assert.deepEqual(matchingCases(list,'torch.add').map(c=>c.name),['add','add-broadcast']);
+  assert.deepEqual(matchingCases(list,'aten::add.Tensor','','','chain').map(c=>c.name),['linear','add-broadcast','add']);
+  assert.equal(normalizeSearch('F.layer_norm'),'layer norm');
+  assert.equal(matchingCases([make('layer-norm','F.layer_norm(x)',[])],'LayerNorm').length,1);
+  assert.equal(matchingCases([make('conv2d','F.conv2d(x,y)',[])],'conv').length,1);
+  assert.equal(normalizeSearch('torch.ops.aten.add.Tensor'),'add tensor');
 });

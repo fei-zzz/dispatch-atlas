@@ -2,20 +2,24 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Dispatch Atlas · 调用链工作台</title><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./trace.css"><script type="module" src="./trace-app.mjs"></script></head>
 <body>
-<a class="skip" href="#trace-main">跳到调用树</a>
-<header class="topbar"><a class="brand" href="./traces.html">Dispatch Atlas<small>PRIVATEUSE1 DISPATCH WORKBENCH</small></a><div class="top-meta"><a class="top-button" href="./">算子注册库</a><span class="version">2.13.0 · V2</span></div></header>
+<a class="skip" href="#tree">跳到调用树</a>
+<header class="topbar"><a class="brand" href="./traces.html">Dispatch Atlas<small>DISPATCH TRACE EXPLORER</small></a><div class="top-meta"><a class="top-button" href="./">算子注册库</a><span class="version">PyTorch 2.13.0</span></div></header>
+<div id="load-status" role="status">正在载入真实调用链…</div>
+<div id="workbench" hidden>
+<aside class="catalog" aria-label="场景目录">
+<div class="catalog-heading"><span class="eyebrow">TRACE LIBRARY</span><h1>探索调用链</h1><p>选择入口，跟随真实分发。</p></div>
+<label class="search-label" for="case-search">搜索</label><input id="case-search" type="search" placeholder="add、conv2d、layer_norm…" autocomplete="off">
+<label for="search-scope">搜索范围</label><select id="search-scope"><option value="entry">案例入口</option><option value="chain">链内算子</option></select>
+<p id="search-hint" class="hint">匹配案例名称与脚本入口，不混入内部依赖。</p>
+<div class="catalog-filters"><label for="group-filter">分类</label><select id="group-filter"><option value="">全部分类</option></select><label for="backend-filter">后端</label><select id="backend-filter"><option value="">全部后端</option><option value="cpu">CPU 基线</option><option value="atlas-reference">PrivateUse1</option></select></div>
+<div class="catalog-count"><span id="case-count" role="status"></span><button id="clear-filters">清空筛选</button></div><nav id="case-list" aria-label="匹配运行案例"></nav>
+</aside>
 <main id="trace-main">
-<div class="trace-hero"><div><span class="eyebrow">FOLLOW THE EXECUTION</span><h1>从脚本入口，追到后端缺口</h1><p>查看真实 Dispatcher 调用与 redispatch，区分 Composite、直接实现和 CPU 回退。</p></div><label class="import-button">导入本地追踪包<input id="import" type="file" accept=".json,application/json"></label></div>
-<p class="note">参考后端使用主机内存演示 PrivateUse1 接入。CPU 路径不能代替后端依赖；失败之后未执行的分支仍未知。导入文件仅在当前浏览器解析。</p>
-<div id="load-status" role="status">正在载入追踪包…</div>
-<section id="workbench" hidden>
-<div class="catalog-controls"><label>搜索案例或算子<input id="case-search" type="search" placeholder="例如 reshape、归一化、aten::mm" autocomplete="off"></label><label>场景分类<select id="group-filter"><option value="">全部分类</option></select></label><label>运行后端<select id="backend-filter"><option value="">全部后端</option><option value="cpu">CPU 基线</option><option value="atlas-reference">PrivateUse1 参考后端</option><option value="external">外部后端</option></select></label><span id="case-count" role="status"></span></div>
-<div class="trace-controls"><label>运行案例<select id="case"></select></label><label>对比案例<select id="compare"><option value="">不对比</option></select></label></div>
+<div class="workspace-heading"><div><span class="eyebrow">OBSERVED EXECUTION</span><h2 id="scenario-title">执行调用树</h2></div><span class="evidence-tag">真实运行 · 离线快照</span></div>
+<div class="trace-controls"><label for="case">运行案例<select id="case"></select></label><label for="compare">对比案例<select id="compare"><option value="">不对比</option></select></label></div>
 <div id="case-summary"></div>
-<div class="trace-layout"><section class="trace-card"><div class="section-heading"><h2>执行调用树</h2><button id="expand">展开全部</button></div><div class="tree-tools"><label>查找节点<input id="node-search" type="search" placeholder="算子 / key / Composite" autocomplete="off"></label><button id="focus-error">定位失败路径</button><button id="reset-tree">显示完整调用树</button><button id="copy-link">复制当前链路链接</button></div><p id="tree-status" class="hint" role="status">缩进表示真实调用嵌套，redispatch 保留为独立事件。</p><div class="tree-legend"><span class="legend-composite">Composite</span><span class="legend-direct">直接实现</span><span class="legend-error">失败传播</span><span>灰色：回退或主机实现内部</span></div><div id="tree"></div></section><aside class="trace-card" id="event-detail" aria-live="polite">选择一个事件查看详情。</aside></div>
+<div class="trace-layout"><section class="trace-card tree-card"><div class="section-heading"><h2>执行调用树</h2><button id="expand">收起全部</button></div><div class="tree-tools"><label for="node-search">查找节点<input id="node-search" type="search" placeholder="算子 / key / Composite" autocomplete="off"></label><button id="focus-error">失败路径</button><button id="reset-tree">完整树</button><button id="copy-link">复制链接</button></div><div class="tree-legend"><span class="legend-composite">Composite</span><span class="legend-direct">直接实现</span><span class="legend-error">失败传播</span><span>灰色：回退内部</span></div><p id="tree-status" class="hint" role="status"></p><div id="tree" tabindex="-1"></div></section><aside class="trace-card inspector" id="event-detail" aria-live="polite">选择节点查看事件详情。</aside></div>
 <section class="trace-card" id="comparison" hidden></section>
-<details class="trace-card"><summary>从哪些算子入手 · 已观察缺口</summary><p class="hint">按当前追踪包中阻塞案例数排序。该表是已观察到的缺口，不是完整后端必做清单；修复后需重新运行，才能发现后续依赖。</p><div id="demands"></div></details>
-<details class="trace-card"><summary>当前案例的后端能力证据</summary><p class="hint">仅列实际到达的 PrivateUse1 入口。未出现的算子未测试；Composite 成功也仅覆盖此次输入。回退内部的设备分配与拷贝仍是后端基础设施依赖。</p><div id="capabilities"></div></details>
-<details class="trace-card"><summary>构建与证据范围</summary><pre id="metadata"></pre></details>
-</section>
-</main></body></html>
+<div class="supporting-panels"><details class="trace-card"><summary>已观察到的后端缺口</summary><p class="hint">按阻塞案例数排序；失败后未执行的依赖仍未知。</p><div id="demands"></div></details><details class="trace-card"><summary>当前案例的能力证据</summary><p class="hint">仅覆盖此次输入，回退内部的设备拷贝仍需要后端实现。</p><div id="capabilities"></div></details><details class="trace-card"><summary>数据来源与追踪边界</summary><pre id="metadata"></pre></details></div>
+<footer class="trace-footer">参考后端使用主机内存演示 PrivateUse1 接入。CPU 路径不能替代后端依赖；未执行的分支不作推断。</footer>
+</main></div></body></html>

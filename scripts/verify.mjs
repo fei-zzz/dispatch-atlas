@@ -56,8 +56,8 @@ for (const scenario of scenarios) {
 console.log(`Verified ${index.operators.length} operators, ${declaredDelegates} structured delegates, ${scenarios.length} real CPU scenarios. Raw computed tables round-trip exactly.`);
 
 const traces = validatePackage(JSON.parse(await readFile(new URL('traces-v2.json', data), 'utf8')));
-assert.equal(traces.cases.length, 84);
-assert.equal(new Set(traces.cases.map(c=>c.name)).size, 39);
+assert.equal(traces.cases.length, 266);
+assert.equal(new Set(traces.cases.map(c=>c.name)).size, 130);
 const gapNames = new Set(['stack','add','sin','linear','cat','add-scalar','add-broadcast','mul','div','exp','pow','sum','mean','amax','softmax','log-softmax','relu','gelu','layer-norm','linear-bias','matmul-vector','matmul-matrix','matmul-batched','view-add-reshape','linear-relu']);
 const backendHash = createHash('sha256').update(await readFile(new URL('../trace/reference_backend.cpp', import.meta.url))).digest('hex');
 for (const c of traces.cases) {
@@ -73,14 +73,22 @@ for (const c of traces.cases) {
     assert.equal(e.evidence, 'dispatcher-runtime');
   }
   const expectedGap = c.backend === 'atlas-reference' && c.profile === 'foundation' && c.policy === 'strict' && gapNames.has(c.name);
-  assert.equal(c.outcome, expectedGap ? 'error' : 'ok', c.id);
-  if (!expectedGap) assert.equal(c.validation, 'cpu-reference-passed', c.id);
-  else assert(c.events.some(e => e.key === 'PrivateUse1' && e.gap), c.id);
+  if(expectedGap) assert.equal(c.outcome,'error',c.id);
+  if(c.backend==='cpu' || c.profile==='add-out' || c.policy==='explore') assert.equal(c.outcome,'ok',c.id);
+  if(c.outcome==='ok') assert.equal(c.validation,'cpu-reference-passed',c.id);
+  else if(['conv1d','conv2d'].includes(c.name)) {
+    assert(c.error.message.includes('convolution_overrideable not implemented'));
+    assert(c.events.some(e=>e.op==='aten::convolution_overrideable' && e.selected && e.status==='error'));
+  } else assert(c.events.some(e => e.key === 'PrivateUse1' && e.gap), c.id);
   if (c.policy === 'explore') assert(c.events.some(e => e.key === 'CPU' && e.inside_cpu_fallback));
 }
 const strictAdd = traces.cases.find(c => c.id === 'atlas-reference-foundation-strict-add');
 assert(strictAdd.events.some(e => e.op === 'aten::add.Tensor' && e.boundary === 'composite'));
 assert(strictAdd.events.some(e => e.op === 'aten::add.out' && e.gap));
 for (const op of ['aten::add.out','aten::cat.out','aten::mm.out','aten::sin.out','aten::native_batch_norm','aten::bmm.out']) assert(demands(traces.cases).some(d=>d.op===op));
-assert.equal(traces.cases.filter(c=>c.outcome==='ok').length,59);
-console.log('Verified 84 complete Dispatcher captures across 39 scenarios: 59 numerically validated successes and 25 expected backend gaps.');
+assert.equal(traces.cases.filter(c=>c.outcome==='ok').length,160);
+for(const name of new Set(traces.cases.map(c=>c.name))) {
+  assert(traces.cases.some(c=>c.name===name && c.backend==='cpu'));
+  assert(traces.cases.some(c=>c.name===name && c.backend==='atlas-reference' && c.profile==='foundation' && c.policy==='strict'));
+}
+console.log('Verified 266 complete captures across 130 scenarios: 160 validated successes, 104 lookup gaps, 2 explicit convolution stubs.');

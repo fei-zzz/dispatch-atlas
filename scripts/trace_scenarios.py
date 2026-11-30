@@ -1,4 +1,5 @@
 """Deterministic eager forward examples; operations inside lambdas are captured."""
+from trace_scenarios_extended import extra_scenarios
 
 CASE_NAMES = [
     'reshape-contiguous', 'reshape-transposed', 'repeat', 'stack', 'add', 'sin', 'linear',
@@ -8,6 +9,7 @@ CASE_NAMES = [
     'softmax', 'log-softmax', 'relu', 'gelu', 'layer-norm', 'linear-bias',
     'matmul-vector', 'matmul-matrix', 'matmul-batched', 'view-add-reshape', 'linear-relu',
 ]
+CASE_NAMES += list(extra_scenarios(None))
 
 def scenario(torch, name, device):
     f = torch.nn.functional
@@ -52,13 +54,15 @@ def scenario(torch, name, device):
         'view-add-reshape': ('组合脚本', '视图、加法再 reshape', '(x.t() + y.t()).reshape(2, 6)', lambda x,y: (x.t()+y.t()).reshape(2,6)),
         'linear-relu': ('组合脚本', '线性层接 ReLU', 'F.relu(F.linear(x, y))', lambda x,y: f.relu(f.linear(x,y))),
     }
+    calls.update(extra_scenarios(torch))
     host = torch.arange(12,dtype=torch.float32).reshape(3,4)
     host_y = torch.ones_like(host)
     x,y = host.to(device),host_y.to(device)
     if name == 'reshape-transposed': x,host = x.t(),host.t()
+    expected_host,expected_y = host.clone(),host_y.clone()
     group,title,expression,fn = calls[name]
     context = {'expression':expression,'group':group,'title':title,
         'inputs':[{'name':n,'shape':list(t.shape),'stride':list(t.stride()),'dtype':str(t.dtype),
                    'device':str(t.device),'requires_grad':t.requires_grad} for n,t in [('x',x),('y',y)]],
         'setup':'x=arange(12,float32).reshape(3,4); y=ones(3,4); transfers before capture; only reshape-transposed pre-transposes x'}
-    return lambda:fn(x,y),lambda:fn(host,host_y),context
+    return lambda:fn(x,y),lambda:fn(expected_host,expected_y),context

@@ -44,10 +44,26 @@ export function compare(a, b) {
   return [...new Set([...left.keys(), ...right.keys()])].map(key => ({key, a: left.get(key) || 0, b: right.get(key) || 0})).filter(r => r.a !== r.b);
 }
 
-export function matchingCases(cases, query = '', group = '', backend = '') {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return cases.filter(c => (!group || c.context?.group === group) && (!backend || c.backend === backend)
-    && terms.every(term => `${c.name} ${c.context?.title || ''} ${c.context?.group || ''} ${c.context?.expression || ''} ${c.events.map(e => e.op).join(' ')}`.toLowerCase().includes(term)));
+export function normalizeSearch(text) {
+  return text.toLowerCase().replace(/\b(?:torch(?:\.ops\.aten|\.nn\.functional)?|nn\.functional|f|aten|x|y)(?:::|\.)/g,'')
+    .replace(/[_\-.:()\[\],]/g,' ').replace(/\s+/g,' ').trim();
+}
+function containsTerm(text, term) {
+  if (/^[a-z0-9]+$/.test(term)) return text.split(/[^a-z0-9]+/).includes(term);
+  return text.includes(term);
+}
+export function matchingCases(cases, query = '', group = '', backend = '', scope = 'entry') {
+  const normalized = normalizeSearch(query), terms = normalized.split(/\s+/).filter(Boolean);
+  const candidates = cases.filter(c => (!group || c.context?.group === group) && (!backend || c.backend === backend));
+  const results = candidates.map((c,index)=>{
+    const name=normalizeSearch(c.name),title=normalizeSearch(c.context?.title || '');
+    const text=normalizeSearch(scope === 'chain' ? c.events.map(e=>e.op).join(' ') : `${c.name} ${c.context?.title || ''} ${c.context?.expression || ''}`);
+    const match=terms.every(term=>containsTerm(text,term)) || (!!normalized && [name,title].some(t=>t.replaceAll(' ','')===normalized.replaceAll(' ','')) && scope==='entry');
+    const prefix = terms.every(term=>containsTerm(text,term) || (term.length>=3 && text.split(/[^a-z0-9]+/).some(word=>word.startsWith(term))));
+    return {c,index,match,prefix,rank:name===normalized ? 0 : title===normalized ? 1 : 2};
+  });
+  const exact = results.some(r=>r.match);
+  return results.filter(r=>exact ? r.match : r.prefix).sort((a,b)=>a.rank-b.rank || a.index-b.index).map(r=>r.c);
 }
 
 export function ancestorClosure(events, predicate) {
