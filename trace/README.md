@@ -1,0 +1,72 @@
+# Dispatcher 追踪与 PrivateUse1 参考后端
+
+V2 从固定 `v2.13.0` 源码构建独立的 CPU PyTorch，在 `Dispatcher::call`、`redispatch`、`callBoxed`、`redispatchBoxed` 和 `callBoxedForDispatchKey` 记录 enter / selected / exit。安装在专用环境中，不替换业务环境的 torch。
+
+## 构建（Linux / WSL，Python 3.12）
+
+需要 C++ 编译器、Git、足够的内存和磁盘空间。首次构建较慢，后续复用构建目录。
+
+```bash
+export ATLAS_BUILD_ROOT="$HOME/workspaces/dispatch-atlas-build"
+mkdir -p "$ATLAS_BUILD_ROOT"
+python3.12 -m venv "$ATLAS_BUILD_ROOT/venv"
+"$ATLAS_BUILD_ROOT/venv/bin/pip" install cmake ninja numpy pyyaml 'setuptools>=77,<82' wheel packaging typing-extensions sympy filelock networkx jinja2 fsspec requests six optree
+git clone --depth 1 --branch v2.13.0 https://github.com/pytorch/pytorch.git "$ATLAS_BUILD_ROOT/pytorch"
+git -C "$ATLAS_BUILD_ROOT/pytorch" submodule update --init --depth 1 -j 6
+git -C "$ATLAS_BUILD_ROOT/pytorch" submodule update --init --recursive --depth 1 third_party/fbgemm
+bash scripts/build_trace.sh
+```
+
+构建关闭 CUDA、ROCm、分布式及多种 CPU 加速库，不能把它的路径等同于任意官方 wheel。`atlas-build.json` 绑定上游 commit 和插桩指纹。补丁仅用于诊断，会增加运行开销，不能用追踪结果作性能比较。
+
+## 采集内置案例
+
+在项目根目录运行：
+
+```bash
+"$ATLAS_BUILD_ROOT/venv/bin/python" scripts/collect_traces.py --suite \
+  --build-manifest "$ATLAS_BUILD_ROOT/atlas-build.json"
+```
+
+每个案例运行在独立子进程，初始化和结果校验位于采集区域外。输出 `public/data/traces-v2.json`，网页通过 `traces.html` 浏览。成功案例会将结果转回 CPU 与期望值比较。采集失败不会用人工示例替代真实数据。
+
+内置案例：连续/转置后的 reshape、repeat、stack、add、sin、linear。记录具体 shape、stride、dtype、device 和执行模式；不涵盖训练、稀疏、量化、编译模式或所有输入分支。
+
+## 参考后端
+
+`reference_backend.cpp` 使用 PrivateUse1 标记的主机内存，实现分配、拷贝和少量 view 操作。它独立于 torch_dfu，不代表真实硬件支持。CPU fallback 所需的 `_copy_from_and_resize` 仅支持目标已具有正确尺寸的案例，尺寸改变会明确拒绝。
+
+- `foundation / strict`：基础注册，没有全局后端 fallback；遇到未实现的实际分发入口时停止。
+- `add-out / strict`：增加 `add.out` 的演示实现，其内部使用 CPU 主机别名计算；用于观察 structured delegate 路径如何改变。
+- `foundation / explore`：只允许 `sin.out` 和 `mm.out` 进入 CPU fallback；其他入口明确报错。不能把 fallback 内部 CPU 工作计作 PrivateUse1 必须实现的算子。
+
+view 操作通过直接 C++ 调用复用元数据实现；这些没有经过 Dispatcher 的内部调用不出现在调用树里。输入准备时的分配/拷贝依赖也不在内置案例的采集区域内，因此报告不等于后端启动所需全部注册。
+
+## 采集自己的脚本
+
+```bash
+"$ATLAS_BUILD_ROOT/venv/bin/python" scripts/collect_traces.py \
+  --backend external --backend-module my_backend --device privateuseone:0 \
+  --script ./my_case.py --build-manifest "$ATLAS_BUILD_ROOT/atlas-build.json" \
+  --output ./my-trace.json
+```
+
+脚本需要自行创建/迁移目标设备张量；`--device` 不会重写脚本。外部后端扩展需要针对这个插桩环境构建并可导入。strict/explore 只控制内置参考后端，外部后端使用自己的注册及 fallback 策略。本地脚本具有普通 Python 程序的执行权限，只运行可信代码。
+
+在网页选择“导入本地追踪包”。JSON 留在浏览器，不上传服务器，网页不执行 Python。外部后端的 backend fallback 不会自动标成 CPU fallback。
+
+## 如何理解证据
+
+- **事件**证明本次运行进入了特定 Dispatcher 边界，包含 op 重载、keyset、TLS、父事件及完成状态。
+- **selected**证明 kernel lookup 返回成功；不证明 kernel 最终执行成功。
+- **注册来源**依据该子进程采集后的注册表关联，不是独立采集的函数指针；运行中动态更改注册不在支持范围内。
+- **缺口**只表示此次运行在 PrivateUse1 lookup 失败。已选择 kernel 后抛出的错误保留在树中，但不会误报为没有注册。
+- **对比**展示 op/key/表项类型的事件计数差异，不能证明两次运行的全部顺序、参数和语义一致。
+- 一个案例修复后应重新采集；提前失败之后的依赖未知。未出现某算子不代表它不需要实现。
+- 默认只处理同一进程中的事件嵌套。多线程各自保留父子关系，不推断跨线程因果；多进程、跨进程异步任务不是完整追踪范围。
+
+## 数据格式
+
+包标识 `format=dispatch-atlas-trace`、`version=2`。`metadata` 保存构建证据和范围，`cases` 保存运行条件、结果、事件和本次注册快照。事件 ID 仅在案例内唯一，parent 为 null 表示根节点。`demands` 是可重算的摘要，网页从事件重新计算。
+
+网页限制导入文件不超过 40 MB、500 个案例、100,000 个事件和 256 层深度。原始 JSONL 的有效未完成前缀可解析为 `incomplete`；损坏的嵌套、孤立退出和重复选择会拒绝。

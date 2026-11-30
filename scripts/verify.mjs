@@ -2,6 +2,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { kindOf } from '../public/model.mjs';
+import { validatePackage, demands } from '../public/trace-model.mjs';
+import { createHash } from 'node:crypto';
 
 const data = new URL('../public/data/', import.meta.url);
 const index = JSON.parse(await readFile(new URL('index.json', data), 'utf8'));
@@ -52,3 +54,29 @@ for (const scenario of scenarios) {
   }
 }
 console.log(`Verified ${index.operators.length} operators, ${declaredDelegates} structured delegates, ${scenarios.length} real CPU scenarios. Raw computed tables round-trip exactly.`);
+
+const traces = validatePackage(JSON.parse(await readFile(new URL('traces-v2.json', data), 'utf8')));
+assert.equal(traces.cases.length, 17);
+const backendHash = createHash('sha256').update(await readFile(new URL('../trace/reference_backend.cpp', import.meta.url))).digest('hex');
+for (const c of traces.cases) {
+  assert.equal(c.torch_version, '2.13.0');
+  assert.equal(c.torch_git, traces.metadata.build.upstream_commit);
+  if (c.backend === 'atlas-reference') assert.equal(c.backend_source_sha256, backendHash);
+  assert(c.events.length > 0);
+  for (const e of c.events) {
+    assert(['ok', 'error'].includes(e.status), 'Bundled traces must be complete');
+    assert(c.registry[e.op]);
+    assert.equal(e.gap, e.status === 'error' && !e.selected);
+    assert.equal(e.evidence, 'dispatcher-runtime');
+  }
+  const expectedGap = c.backend === 'atlas-reference' && c.profile === 'foundation' && c.policy === 'strict' && ['stack','add','sin','linear'].includes(c.name);
+  assert.equal(c.outcome, expectedGap ? 'error' : 'ok', c.id);
+  if (!expectedGap) assert.equal(c.validation, 'cpu-reference-passed', c.id);
+  else assert(c.events.some(e => e.key === 'PrivateUse1' && e.gap), c.id);
+  if (c.policy === 'explore') assert(c.events.some(e => e.key === 'CPU' && e.inside_cpu_fallback));
+}
+const strictAdd = traces.cases.find(c => c.id === 'atlas-reference-foundation-strict-add');
+assert(strictAdd.events.some(e => e.op === 'aten::add.Tensor' && e.boundary === 'composite'));
+assert(strictAdd.events.some(e => e.op === 'aten::add.out' && e.gap));
+assert.deepEqual(demands(traces.cases).map(d => d.op).sort(), ['aten::add.out','aten::cat.out','aten::mm.out','aten::sin.out']);
+console.log('Verified 17 complete Dispatcher captures: 13 numerically validated successes and 4 expected backend gaps.');

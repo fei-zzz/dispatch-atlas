@@ -34,7 +34,7 @@ jobs:
       - name: Test browser data model
         run: npm test
       - name: Test snapshot parser
-        run: python -m unittest discover -s tests -p test_snapshot_model.py
+        run: python -m unittest discover -s tests -p 'test_*.py'
       - name: Verify bundled PyTorch 2.13.0 snapshot
         run: npm run verify
       - name: Build static site

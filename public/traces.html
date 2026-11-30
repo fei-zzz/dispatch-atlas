@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Dispatch Atlas · 调用链工作台</title><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./trace.css"><script type="module" src="./trace-app.mjs"></script></head>
+<body>
+<a class="skip" href="#trace-main">跳到调用树</a>
+<header class="topbar"><a class="brand" href="./traces.html">Dispatch Atlas<small>PRIVATEUSE1 DISPATCH WORKBENCH</small></a><div class="top-meta"><a class="top-button" href="./">算子注册库</a><span class="version">2.13.0 · V2</span></div></header>
+<main id="trace-main">
+<div class="trace-hero"><div><span class="eyebrow">FOLLOW THE EXECUTION</span><h1>从脚本入口，追到后端缺口</h1><p>查看真实 Dispatcher 调用与 redispatch，区分 Composite、直接实现和 CPU 回退。</p></div><label class="import-button">导入本地追踪包<input id="import" type="file" accept=".json,application/json"></label></div>
+<p class="note">参考后端使用主机内存演示 PrivateUse1 接入。CPU 路径不能代替后端依赖；失败之后未执行的分支仍未知。导入文件仅在当前浏览器解析。</p>
+<div id="load-status" role="status">正在载入追踪包…</div>
+<section id="workbench" hidden>
+<div class="trace-controls"><label>运行案例<select id="case"></select></label><label>对比案例<select id="compare"><option value="">不对比</option></select></label></div>
+<div id="case-summary"></div>
+<div class="trace-layout"><section class="trace-card"><div class="section-heading"><h2>执行调用树</h2><button id="expand">展开全部</button></div><p class="hint">点击事件查看分发证据。缩进表示调用嵌套，同一算子的 redispatch 保留为独立事件。</p><div id="tree"></div></section><aside class="trace-card" id="event-detail" aria-live="polite">选择一个事件查看详情。</aside></div>
+<section class="trace-card" id="comparison" hidden></section>
+<section class="trace-card"><h2>从哪些算子入手</h2><p class="hint">按当前追踪包中阻塞案例数排序。该表是已观察到的缺口，不是完整后端必做清单；修复后需重新运行，才能发现后续依赖。</p><div id="demands"></div></section>
+<section class="trace-card"><h2>当前案例的后端能力证据</h2><p class="hint">仅列实际到达的 PrivateUse1 入口。未出现的算子未测试；Composite 成功也仅覆盖此次输入。回退内部的设备分配与拷贝仍是后端基础设施依赖。</p><div id="capabilities"></div></section>
+<details class="trace-card"><summary>构建与证据范围</summary><pre id="metadata"></pre></details>
+</section>
+</main></body></html>

@@ -7,6 +7,17 @@
 在线网站：<https://fei-zzz.github.io/dispatch-atlas/>  
 GitHub 仓库：<https://github.com/fei-zzz/dispatch-atlas>
 
+## V2 调用链工作台
+
+入口：[调用链工作台](https://fei-zzz.github.io/dispatch-atlas/traces.html)。保留原有算子注册库，新增独立源码插桩采集器和主机内存 PrivateUse1 参考后端。
+
+- 按实际运行展开 Dispatcher 调用与 redispatch，查看 keyset、TLS、注册来源和失败位置。
+- 对照 CPU、PrivateUse1 严格模式、增加实现后的配置和显式 CPU fallback。
+- 汇总已观察到的后端缺口，排除已识别 CPU fallback 内部依赖；比较两次运行的事件计数差异。
+- 导入本地 JSON 追踪包，不上传文件、不在浏览器执行脚本。
+
+构建、采集自定义脚本和证据边界见 [trace/README.md](trace/README.md)。内置运行仅覆盖指定输入的 eager、no_grad、dense strided 场景，不输出无条件的后端必做清单。
+
 ## 本地启动
 
 需要 Node.js 20+。无 npm 依赖，不需要 `npm install`，浏览快照也不需要 Python。
