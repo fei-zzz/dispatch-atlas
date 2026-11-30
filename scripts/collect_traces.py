@@ -14,9 +14,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from trace_model import parse_events, enrich, summarize
+from trace_privacy import public_package
+from trace_scenarios import CASE_NAMES, scenario as expanded_scenario
 
 ROOT = Path(__file__).resolve().parents[1]
-CASE_NAMES = ["reshape-contiguous", "reshape-transposed", "repeat", "stack", "add", "sin", "linear"]
 
 
 def setup_reference(torch):
@@ -29,26 +30,6 @@ def setup_reference(torch):
     torch._register_device_module("atlas", SimpleNamespace(
         is_available=lambda: True, device_count=lambda: 1, current_device=lambda: 0,
         _is_in_bad_fork=lambda: False, manual_seed_all=lambda seed: None))
-
-
-def scenario(torch, name, device):
-    host = torch.arange(12, dtype=torch.float32).reshape(3, 4)
-    x = host.to(device)
-    y = torch.ones_like(host).to(device)
-    if name == "reshape-transposed": x = x.t()
-    calls = {
-        "reshape-contiguous": (lambda: x.reshape(2, 6), lambda: host.reshape(2, 6), "x.reshape(2, 6)"),
-        "reshape-transposed": (lambda: x.reshape(2, 6), lambda: host.t().reshape(2, 6), "x.t().reshape(2, 6)"),
-        "repeat": (lambda: x.repeat(2, 1), lambda: host.repeat(2, 1), "x.repeat(2, 1)"),
-        "stack": (lambda: torch.stack([x, y]), lambda: torch.stack([host, torch.ones_like(host)]), "torch.stack([x, y])"),
-        "add": (lambda: torch.add(x, y), lambda: host + 1, "torch.add(x, y)"),
-        "sin": (lambda: x.sin(), lambda: host.sin(), "x.sin()"),
-        "linear": (lambda: torch.nn.functional.linear(x, y), lambda: torch.nn.functional.linear(host, torch.ones_like(host)), "F.linear(x, y)"),
-    }
-    call, expected, expression = calls[name]
-    return call, expected, {"expression": expression, "inputs": [{"name": "x", "shape": list(x.shape),
-        "stride": list(x.stride()), "dtype": str(x.dtype), "device": str(x.device), "requires_grad": x.requires_grad}],
-        "setup": "CPU arange(12).reshape(3,4); y=ones(3,4); inputs transferred before capture; transpose prepared before capture when applicable"}
 
 
 def worker(args):
@@ -69,7 +50,7 @@ def worker(args):
         expected = None
         context = {"expression": Path(args.script).name, "inputs": [], "setup": "User script; whole script captured. No automatic device conversion."}
     else:
-        call, expected, context = scenario(torch, args.case, device)
+        call, expected, context = expanded_scenario(torch, args.case, device)
     # Environment switch is read at each diagnostic boundary; setup and result
     # validation are intentionally outside the capture region.
     outcome, error, validation = "ok", None, "not-run"
@@ -79,7 +60,8 @@ def worker(args):
             try: result = call()
             finally: os.environ.pop("ATLAS_TRACE_FILE", None)
             if expected:
-                torch.testing.assert_close(result.cpu(), expected())
+                from torch.utils._pytree import tree_map
+                torch.testing.assert_close(tree_map(lambda value: value.cpu() if isinstance(value, torch.Tensor) else value, result), expected())
                 validation = "cpu-reference-passed"
     except Exception as exc:
         os.environ.pop("ATLAS_TRACE_FILE", None)
@@ -111,6 +93,7 @@ def collect(args):
         configs += [("atlas-reference", "add-out", "strict", "add"),
                     ("atlas-reference", "foundation", "explore", "sin"),
                     ("atlas-reference", "foundation", "explore", "linear")]
+        configs += [("atlas-reference", "add-out", "strict", name) for name in ("add-scalar", "add-broadcast", "view-add-reshape")]
     else:
         configs = [(args.backend, args.profile, args.policy, args.case)]
     cases = []
@@ -136,7 +119,7 @@ def collect(args):
                         "Unexecuted branches after an error remain unknown"]},
         "cases": cases, "demands": summarize(cases)}
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(package, ensure_ascii=False, separators=(",", ":")) + "\n")
+    args.output.write_text(json.dumps(public_package(package), ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print("Wrote", args.output)
 
 

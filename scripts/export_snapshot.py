@@ -13,11 +13,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from snapshot_model import FORMAT_VERSION, VERSION, entry_kind, parse_registrations, parse_table, read_native_metadata
+from trace_privacy import scrub
 
 
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(scrub(value), ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
 def collect_scenarios(torch):
@@ -106,7 +107,7 @@ def export(output, with_traces):
     for shard, records in shards.items():
         path = output / "ops" / f"{shard}.json.gz"
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        payload = json.dumps(scrub(records), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         path.write_bytes(gzip.compress(payload, compresslevel=9, mtime=0))
         # Only remove the obsolete, exactly named generated shard from older exports.
         path.with_suffix("").unlink(missing_ok=True)

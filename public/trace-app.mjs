@@ -1,34 +1,78 @@
-import {validatePackage, demands, compare} from './trace-model.mjs';
+import {validatePackage, demands, compare, matchingCases, ancestorClosure} from './trace-model.mjs';
 const $ = id => document.getElementById(id);
 const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
-let data, current;
-const label = c => `${c.name} · ${c.backend} / ${c.profile} / ${c.policy}`;
+let data, current, selectedEvent, localImport = false;
+const label = c => `${c.context?.title || c.name} (${c.name}) · ${c.backend} / ${c.profile} / ${c.policy} · ${c.outcome === 'ok' ? '通过' : '失败'}`;
+function route() {
+  if (!current || localImport) return;
+  const params = new URLSearchParams({case:current.id});
+  if (selectedEvent !== undefined) params.set('event',selectedEvent);
+  if ($('compare').value) params.set('compare',$('compare').value);
+  history.replaceState(null,'','#'+params);
+}
+function filterTree(predicate, description) {
+  if (!current) return;
+  const visible = predicate ? ancestorClosure(current.events,predicate) : new Set(current.events.map(e=>e.id));
+  for (const el of $('tree').querySelectorAll('details[data-event]')) {
+    el.hidden = !visible.has(Number(el.dataset.event));
+    if (predicate && !el.hidden) el.open = true;
+  }
+  $('tree-status').textContent = `${description} · 显示 ${visible.size} / ${current.events.length} 个事件${predicate ? '（保留祖先上下文）' : ''}`;
+}
+function fillCatalog(preferred) {
+  const cases = matchingCases(data.cases,$('case-search').value,$('group-filter').value,$('backend-filter').value);
+  $('case').replaceChildren(); const groups = new Map();
+  for (const c of cases) {
+    const group = c.context?.group || '其他';
+    if (!groups.has(group)) { const g = node('optgroup'); g.label = group; groups.set(group,g); $('case').append(g); }
+    const option = node('option',label(c)); option.value = c.id; groups.get(group).append(option);
+  }
+  if (cases.some(c=>c.id === preferred)) $('case').value = preferred;
+  $('case-count').textContent = `${cases.length} / ${data.cases.length} 组运行`;
+  renderCase();
+}
 function table(headers, rows) {
   const wrap = node('div', undefined, 'trace-table-wrap'), t = node('table', undefined, 'trace-table');
   const head = node('thead'), tr = node('tr'); headers.forEach(h => tr.append(node('th', h))); head.append(tr); t.append(head);
   const body = node('tbody'); rows.forEach(row => { const r = node('tr'); row.forEach(value => r.append(node('td', value))); body.append(r); }); t.append(body); wrap.append(t); return wrap;
 }
 function showEvent(event) {
+  selectedEvent = event.id; route();
   const detail = $('event-detail'); detail.replaceChildren(node('h2', event.op));
-  for (const [name, value] of [['入口', event.kind], ['Dispatch key', event.key], ['有效 keyset', event.keyset], ['TLS included', event.tls_included], ['TLS excluded', event.tls_excluded], ['表项类型', event.boundary], ['注册来源 key', event.origin_key], ['注册来源', event.origin], ['lookup / completion', `${event.selected ? 'selected' : 'not selected'} / ${event.status}`], ['事件 / 父事件 / 线程', `${event.id} / ${event.parent ?? 'root'} / ${event.thread}`]]) {
+  for (const [name, value] of [['入口', event.kind], ['Dispatch key', event.key], ['有效 keyset', event.keyset], ['TLS included', event.tls_included], ['TLS excluded', event.tls_excluded], ['表项类型', event.boundary], ['注册来源 key', event.origin_key], ['源码位置（脱敏）', event.origin], ['lookup / completion', `${event.selected ? 'selected' : 'not selected'} / ${event.status}`], ['事件 / 父事件', `${event.id} / ${event.parent ?? 'root'}`]]) {
     const p = node('div', undefined, 'trace-property'); p.append(node('strong', name), node('code', value ?? '未知')); detail.append(p);
   }
   if (event.inside_cpu_fallback) detail.append(node('p', event.key === 'PrivateUse1' ? '此事件是 CPU fallback 内部的后端基础设施路径；分配、拷贝等仍需要后端支持。' : '此事件位于 CPU fallback 内部，其 CPU 计算不计作 PrivateUse1 计算实现要求。', 'note'));
   if (event.inside_host_bridge) detail.append(node('p', '参考后端直接实现中的主机计算，仅用于演示。', 'note'));
   if (event.gap) detail.append(node('p', '实际 lookup 未成功。这是本次输入遇到的分发缺口。', 'note'));
   const link = node('a', '查看 v1 算子注册快照（不同构建）'); link.href = './#op=' + encodeURIComponent(event.op); detail.append(link);
-  const raw = node('details'); raw.append(node('summary', '本次运行注册表原文'), node('pre', current.registry?.[event.op]?.raw_table || '未提供')); detail.append(raw);
   for (const button of $('tree').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.event === String(event.id)));
 }
 function renderComparison() {
+  if (!current) { $('comparison').hidden = true; return; }
   const target = data.cases.find(c => c.id === $('compare').value), box = $('comparison'); box.hidden = !target;
   if (!target) return;
   const rows = compare(current, target);
-  box.replaceChildren(node('h2', '两次运行的事件计数差异'), node('p', '比较 op / key / 表项类型及出现次数。路径差异受输入、注册配置及提前失败影响，不能推导完整支持范围。', 'hint'), table(['事件签名', '当前案例', '对比案例'], rows.map(r => [r.key, r.a, r.b])));
+  box.replaceChildren(node('h2', '对比调用树'), node('p',label(target),'hint'));
+  const compareTree = node('div',undefined,'compare-tree'), parents = new Map();
+  for (const e of target.events) {
+    const d = node('details',undefined,'trace-node' + (e.status === 'error' ? ' failed' : '')); d.open = true;
+    const s = node('summary'); s.append(node('code',e.op),node('small',`${e.kind} → ${e.key} · ${e.origin_key || e.boundary} · ${e.status}`)); d.append(s);
+    (parents.get(e.parent) || compareTree).append(d); parents.set(e.id,d);
+  }
+  box.append(compareTree);
+  const diff = node('details'); diff.append(node('summary','展开事件计数差异'),node('p','计数差异受输入、注册配置和提前失败影响，不代表完整支持范围。','hint'),table(['事件签名','当前案例','对比案例'],rows.map(r=>[r.key,r.a,r.b]))); box.append(diff);
   if (!rows.length) box.append(node('p', '事件计数相同；这不代表参数或执行顺序完全相同。'));
+  route();
 }
 function renderCase() {
   current = data.cases.find(c => c.id === $('case').value);
+  if (!current) {
+    $('case-summary').textContent = '没有匹配案例，请调整搜索或筛选条件。';
+    $('tree').replaceChildren(); $('event-detail').textContent = '没有匹配案例。';
+    $('capabilities').replaceChildren(); $('tree-status').textContent = ''; renderComparison(); return;
+  }
+  $('node-search').value = '';
   const summary = $('case-summary'), badges = node('div', undefined, 'trace-summary');
   [current.context?.expression || current.name, `${current.events.length} 个事件`, `执行：${current.outcome}`, `结果校验：${current.validation || '未执行'}`].forEach(s => badges.append(node('span', s)));
   summary.replaceChildren(badges);
@@ -38,14 +82,15 @@ function renderCase() {
   }
   const tree = $('tree'), parents = new Map(); tree.replaceChildren(); $('expand').textContent = '收起全部';
   for (const e of current.events) {
-    const d = node('details', undefined, 'trace-node' + (e.status === 'error' ? ' failed' : '') + (e.inside_cpu_fallback || e.inside_host_bridge ? ' bridge' : '')); d.open = true;
+    const d = node('details', undefined, 'trace-node ' + e.boundary + (e.status === 'error' ? ' failed' : '') + (e.inside_cpu_fallback || e.inside_host_bridge ? ' bridge' : '')); d.open = true; d.dataset.event = e.id;
     const s = node('summary'), b = node('button', e.op); b.type = 'button'; b.dataset.event = e.id; b.setAttribute('aria-pressed', 'false');
-    b.append(node('small', `${e.kind} → ${e.key} · ${e.boundary} · ${e.status}`));
+    b.append(node('small', `${e.kind} → ${e.key} · ${e.origin_key || e.boundary} · ${e.status}`));
     b.addEventListener('click', ev => { ev.preventDefault(); showEvent(e); }); s.append(b); d.append(s);
     (parents.get(e.parent) || tree).append(d); parents.set(e.id, d);
   }
   const first = current.events.find(e => e.gap) || current.events[0];
   if (first) showEvent(first); else $('event-detail').textContent = '没有捕获到事件。';
+  filterTree(null,'完整调用树');
   const capabilities = new Map();
   for (const e of current.events.filter(e => e.key === 'PrivateUse1')) {
     const signature = `${e.op} / ${e.boundary} / ${e.status} / ${!!e.inside_cpu_fallback}`;
@@ -56,18 +101,30 @@ function renderCase() {
 }
 function load(packageData, source) {
   data = validatePackage(packageData);
-  for (const id of ['case', 'compare']) {
+  const initial = new URLSearchParams(location.hash.slice(1));
+  localImport = source.startsWith('本地：'); $('copy-link').disabled = localImport;
+  $('case-search').value = ''; $('backend-filter').value = '';
+  $('group-filter').replaceChildren(); const all = node('option','全部分类'); all.value=''; $('group-filter').append(all);
+  for (const group of new Set(data.cases.map(c=>c.context?.group).filter(Boolean))) { const o=node('option',group);o.value=group;$('group-filter').append(o); }
+  for (const id of ['compare']) {
     $(id).replaceChildren(); if (id === 'compare') { const o = node('option', '不对比'); o.value = ''; $(id).append(o); }
     data.cases.forEach(c => { const o = node('option', label(c)); o.value = c.id; $(id).append(o); });
   }
   const preferred = data.cases.find(c => c.backend === 'atlas-reference' && c.name === 'add' && c.profile === 'foundation' && c.policy === 'strict');
-  if (preferred) $('case').value = preferred.id;
+  if (!localImport && data.cases.some(c=>c.id === initial.get('compare'))) $('compare').value = initial.get('compare');
   $('metadata').textContent = JSON.stringify(data.metadata, null, 2);
   const gaps = demands(data.cases);
   $('demands').replaceChildren(gaps.length ? table(['算子', '阻塞案例数', 'fallback 案例数'], gaps.map(d => [d.op, d.blocked.size, d.fallback.size])) : node('p', '这些案例未观察到 PrivateUse1 缺口；未测试的算子状态仍未知。'));
-  $('workbench').hidden = false; $('load-status').textContent = `${source} · ${data.cases.length} 个案例`; renderCase();
+  $('workbench').hidden = false; $('load-status').textContent = `${source} · ${new Set(data.cases.map(c=>c.name)).size} 种场景 / ${data.cases.length} 组运行`;
+  fillCatalog(!localImport && data.cases.some(c=>c.id === initial.get('case')) ? initial.get('case') : preferred?.id);
+  const event = !localImport && initial.has('event') && current?.events.find(e=>e.id === Number(initial.get('event'))); if (event) showEvent(event);
 }
 $('case').addEventListener('change', renderCase); $('compare').addEventListener('change', renderComparison);
+for (const id of ['case-search','group-filter','backend-filter']) $(id).addEventListener(id === 'case-search' ? 'input' : 'change',()=>fillCatalog(current?.id));
+$('node-search').addEventListener('input',()=>{const query=$('node-search').value.trim().toLowerCase();filterTree(query ? e=>`${e.op} ${e.key} ${e.origin_key || e.boundary}`.toLowerCase().includes(query) : null,query ? '查找结果' : '完整调用树');});
+$('focus-error').addEventListener('click',()=>{if(!current)return;$('node-search').value='';filterTree(e=>e.gap || e.status==='error','失败路径');const e=current.events.find(e=>e.gap)||current.events.find(e=>e.status==='error');if(e)showEvent(e);});
+$('reset-tree').addEventListener('click',()=>{$('node-search').value='';filterTree(null,'完整调用树');for(const d of $('tree').querySelectorAll('details'))d.open=true;$('expand').textContent='收起全部';});
+$('copy-link').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);$('tree-status').textContent='当前案例与选中事件的链接已复制。';}catch{$('tree-status').textContent='请从地址栏复制当前链路链接。';}});
 $('expand').addEventListener('click', () => { const all = [...$('tree').querySelectorAll('details')]; const open = all.some(d => !d.open); all.forEach(d => d.open = open); $('expand').textContent = open ? '收起全部' : '展开全部'; });
 $('import').addEventListener('change', async ev => {
   const file = ev.target.files[0]; if (!file) return;

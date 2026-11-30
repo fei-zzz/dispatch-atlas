@@ -15,6 +15,8 @@ GitHub 仓库：<https://github.com/fei-zzz/dispatch-atlas>
 - 对照 CPU、PrivateUse1 严格模式、增加实现后的配置和显式 CPU fallback。
 - 汇总已观察到的后端缺口，排除已识别 CPU fallback 内部依赖；比较两次运行的事件计数差异。
 - 导入本地 JSON 追踪包，不上传文件、不在浏览器执行脚本。
+- 39 种场景、84 组真实运行、799 个 Dispatcher 事件；支持分类搜索、失败路径定位、调用树对比和事件深链接。
+- 删除运行注册表原文；发布数据移除绝对本机路径、Python 堆栈与进程标识，CI 检查包括 gzip 分片的隐私回归。
 
 构建、采集自定义脚本和证据边界见 [trace/README.md](trace/README.md)。内置运行仅覆盖指定输入的 eager、no_grad、dense strided 场景，不输出无条件的后端必做清单。
 

@@ -43,3 +43,18 @@ export function compare(a, b) {
   const left = count(a), right = count(b);
   return [...new Set([...left.keys(), ...right.keys()])].map(key => ({key, a: left.get(key) || 0, b: right.get(key) || 0})).filter(r => r.a !== r.b);
 }
+
+export function matchingCases(cases, query = '', group = '', backend = '') {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return cases.filter(c => (!group || c.context?.group === group) && (!backend || c.backend === backend)
+    && terms.every(term => `${c.name} ${c.context?.title || ''} ${c.context?.group || ''} ${c.context?.expression || ''} ${c.events.map(e => e.op).join(' ')}`.toLowerCase().includes(term)));
+}
+
+export function ancestorClosure(events, predicate) {
+  const byId = new Map(events.map(e => [e.id,e])), visible = new Set();
+  for (const event of events.filter(predicate)) {
+    let e = event;
+    while (e && !visible.has(e.id)) { visible.add(e.id); e = byId.get(e.parent); }
+  }
+  return visible;
+}
