@@ -1,135 +1,154 @@
 # Dispatch Atlas
 
-用于理解 PyTorch 算子注册与 Dispatcher 关系的静态浏览器。固定 **PyTorch 2.13.0 CPU**，独立于 `torch_dfu`；网页不加载或调用后端扩展。
+**面向 PyTorch PrivateUse1 后端接入的算子调用链与 API 信息浏览器。**
 
-仓库包含可直接浏览的真实数据快照：**3,110 个 ATen 重载、385 条 structured delegate 声明、8 个 CPU 执行案例**。默认查看 `aten::add.Tensor`，可继续点击其 `aten::add.out` delegate，对比两者的 PrivateUse1 表项。
+一个 Python API 可能经过多层分发、组合实现和子算子调用。Dispatch Atlas 将真实运行中的 Dispatcher 事件组织成可交互的调用树，并提供 ATen 签名、注册表和源码声明，帮助后端开发者理解实际执行路径、定位失败位置，判断下一步需要适配什么。
 
-在线网站：<https://fei-zzz.github.io/dispatch-atlas/>  
-GitHub 仓库：<https://github.com/fei-zzz/dispatch-atlas>
+项目固定使用 **PyTorch 2.13.0**，独立于其他第三方后端工程。网站是纯静态应用，浏览预先采集的快照，无需安装 PyTorch 或连接推理服务。
 
-## V2 调用链工作台
+[打开调用链工作台](https://fei-zzz.github.io/dispatch-atlas/) · [查询 API 签名与信息](https://fei-zzz.github.io/dispatch-atlas/operators.html) · [追踪与数据采集文档](trace/README.md)
 
-首页：[调用链工作台](https://fei-zzz.github.io/dispatch-atlas/)。[API 签名与信息](https://fei-zzz.github.io/dispatch-atlas/operators.html) 默认展示 ATen schema 的参数、默认值、关键字限制、返回值及重载，注册和源码信息作为辅助视图。ATen schema 不等同于 Python API 签名。旧 `traces.html` 链接继续可用，旧首页 `#op=...` 链接自动转到信息页。
+## 核心功能
 
-- 按实际运行展开 Dispatcher 调用与 redispatch，查看 keyset、TLS、注册来源和失败位置。
-- 对照 CPU、PrivateUse1 严格模式、增加实现后的配置和显式 CPU fallback。
-- 汇总已观察到的后端缺口，排除已识别 CPU fallback 内部依赖；比较两次运行的事件计数差异。
-- 网站专注于浏览预先采集的数据，不提供本地文件导入，也不在浏览器执行脚本。
-- 170 种场景、346 组真实运行、3,223 个 Dispatcher 事件；新增卷积池化、上采样、注意力、损失、排序、创建转换和原地操作。
-- 三栏工作台：左侧场景目录、中间调用树、右侧事件证据；支持分类筛选、失败路径定位、关联调用链导航和事件深链接。
-- 搜索分为“案例入口”和“链内算子”，默认不匹配内部依赖；名称归一化、完整词优先与无结果时的前缀匹配避免无关结果，目录和运行选择框同步切换。
-- 删除运行注册表原文；发布数据移除绝对本机路径、Python 堆栈与进程标识，CI 检查包括 gzip 分片的隐私回归。
+### 探索真实调用链
 
-构建、采集自定义脚本和证据边界见 [trace/README.md](trace/README.md)。内置运行仅覆盖指定输入的 eager、no_grad、dense strided 场景，不输出无条件的后端必做清单。
+- 按场景、分类和后端查找运行案例，分别搜索脚本入口或实际执行过的链内算子。
+- 展开 `call` 与 `redispatch` 的嵌套关系，查看 dispatch key、有效 keyset、线程局部状态、注册来源和执行结果。
+- 定位分发缺口与失败传播路径，搜索节点时保留祖先上下文。
+- 在关联的 CPU、PrivateUse1、补充实现或回退策略案例之间切换，并返回原案例与选中节点。
+- 通过悬浮提示理解术语，通过深链接分享具体案例和事件。
 
-## 本地启动
+### 查询 API 签名与算子信息
 
-需要 Node.js 20+。无 npm 依赖，不需要 `npm install`，浏览快照也不需要 Python。
+- 按 ATen 重载浏览 schema、参数类型、默认值、关键字限制和返回值。
+- 查看同名重载、存储别名与写入标记，并复制签名或导出算子记录。
+- 查询直接注册、有效分发表、Composite 入口和 structured delegate 声明。
+- 查看源码元数据，并跳转到调用链工作台查找该算子的实际运行事件。
 
-在本项目目录运行：
+这里展示的是 **ATen Dispatcher schema**，不等同于 `torch` Python API 的签名。
 
-```powershell
+## 从哪里开始
+
+1. 打开首页，搜索一个感兴趣的场景，例如 `add`、`reshape` 或 `conv2d`。
+2. 选择 PrivateUse1 严格模式案例，展开执行调用树；若执行失败，点击“失败路径”定位相关节点。
+3. 选择节点，在右侧检查入口来源、查找结果与执行状态，区分缺少表项和实现内部抛错。
+4. 使用关联入口查看 CPU 路径、输入变体或补充实现后的运行，观察实际路径如何变化。
+5. 需要查阅参数或注册依据时，进入“API 签名与信息”。
+
+例如，`add` 的基础参考后端案例会经过组合实现并在 `aten::add.out` 处遇到缺口；切换到补充 `add.out` 的案例，可以继续查看实现加入后的完整运行路径。
+
+## 数据来源与覆盖范围
+
+仓库随附可直接浏览的数据，无需先执行采集：
+
+| 数据 | 内容 |
+| --- | --- |
+| Dispatcher 运行快照 | 170 种场景、346 组运行、3,223 个事件 |
+| 运行配置 | 170 组 CPU 基线、170 组 PrivateUse1 严格模式、4 组补充 `add.out` 的运行、2 组允许 CPU 回退的运行 |
+| 运行结果 | 205 组通过 CPU 结果校验、139 组观察到查找缺口、2 组到达卷积占位实现后抛错 |
+| 算子信息快照 | 3,110 个 ATen 重载、385 条 structured delegate 声明 |
+| 辅助 CPU Profiler 数据 | 8 个执行案例的事件树 |
+
+场景涵盖视图与拷贝、索引与散射、逐元素运算、归约归一化、矩阵运算、激活、卷积池化、上采样、注意力、损失函数和组合脚本。
+
+调用链来自固定源码构建中的 Dispatcher 插桩。PrivateUse1 参考后端使用主机内存和少量基础实现，用于展示接入机制；它不是硬件后端。算子信息页来自独立 CPU 注册快照，两种数据各自保留构建来源，不能视为同一次运行的证据。
+
+公开数据经过脱敏，移除本机绝对路径、原始运行注册表、Python 堆栈与进程标识。CI 检查 JSON 和压缩分片，防止这些信息重新进入发布产物。
+
+### 如何理解结果
+
+- **缺口**：本次实际查找没有找到可用入口。失败后未执行的依赖仍未知。
+- **实现报错**：已经找到入口，但执行抛错；不等同于缺少注册。
+- **通过**：本次输入运行完成，不代表所有形状、dtype 或训练模式都已支持。
+- **Composite**：存在组合实现，其可用性仍取决于下层算子、基础设施和输入条件。
+- **CPU 回退**：可能使运行继续，但不代表后端已经提供原生计算实现。
+
+调用树记录经过插桩边界的分发事件，不是完整 C++ 调用栈，也不展示设备内核内部或 CPU 指令集选择。静态分发表是 key 到入口的映射，structured delegate 是代码生成声明，二者都不能直接当作实际调用顺序。
+
+内置案例覆盖指定输入下的 eager、`no_grad`、dense strided 执行，不涵盖训练、稀疏、量化、编译模式或所有输入分支。因此，项目用于提供接入分析证据，不生成无条件的“后端必须实现算子清单”。
+
+## 本地运行
+
+需要 **Node.js 20+** 和支持 `DecompressionStream` 的现代浏览器。项目没有 npm 依赖，浏览快照不需要 Python。
+
+```bash
+git clone https://github.com/fei-zzz/dispatch-atlas.git
+cd dispatch-atlas
 npm run dev
 ```
 
-打开 <http://127.0.0.1:4173>。也可直接运行 `node scripts/serve.mjs public`。使用 Ctrl+C 停止。服务器只绑定本机，设置 `PORT` 可更换端口。
+打开 [http://127.0.0.1:4173](http://127.0.0.1:4173)。使用 `Ctrl+C` 停止服务器，设置 `PORT` 环境变量可更换端口。请通过 HTTP 访问，不要直接双击 HTML 文件。
 
-不要双击 HTML：浏览器需要通过 HTTP 读取 JSON 和 gzip 分片。使用支持 `DecompressionStream` 的现代 Chrome、Edge、Firefox 或 Safari。
+## 更新数据
 
-## 已实现
+### 采集 Dispatcher 调用链
 
-- 搜索算子名称和 schema，按完整重载浏览；支持 PrivateUse1 表项状态与 Composite 注册筛选。
-- 局部关系图：目标 key、CPU、PrivateUse1、AutogradPrivateUse1、BackendSelect 的有效入口，并解释每种表项的含义。
-- 直接注册与 computed table 分开显示，保留 alias、inactive、fallthrough、PyTorch 原始类别及完整 dump。
-- 从 wheel 配套 `native_functions.yaml` 提取显式实现名称、structured delegate 和源码行号。
-- 根据实际构建 commit 生成源码链接；构建生成文件不伪造 GitHub 链接。
-- CPU Profiler 场景：add、repeat、两种 reshape、stack、flatten、linear、mm。按实际事件父子关系展示调用树。
-- 深链接保留算子、视图和目标 key；支持 schema 复制、当前算子 JSON 导出、键盘搜索与标签切换。
-- 快照来源、构建配置、导出时间和 YAML SHA256 可在“快照信息”查看。
+需要独立的 Linux / WSL、Python 3.12 和固定版本的插桩 PyTorch 构建。构建环境、参考后端配置、内置场景和自定义脚本的采集方法见 [追踪与数据采集文档](trace/README.md)。
 
-## 必须保留的语义边界
+新增场景应提供确定性的输入与 CPU 参考结果，分别采集 CPU 和 PrivateUse1 路径，并通过完整性、结果校验与脱敏检查后提交快照。网页只浏览已发布的数据，不在浏览器运行脚本或导入本地追踪包。
 
-1. 图中的横线是 **key 到有效入口的映射**，不是固定执行顺序或完整 dispatch-key trace。
-2. **Composite 入口不等于后端已经支持**。内部依赖、输入限制、别名、原地语义和反向支持仍需验证。
-3. “无表项”仅表示当前快照此 key 缺少入口。实际调用是否到达这个 key，取决于输入、TLS、模式和 redispatch 等。
-4. backend fallback 不一定是 CPU fallback；fallthrough 不是计算实现。
-5. structured delegate 是 **torchgen 的显式声明关系**，不直接当成已观测的 eager 子算子调用。
-6. CPU Profiler 事件名通常不含重载。点击事件只搜索候选重载，不伪造精确重载关系。
-7. 本版没有全量 Composite 函数体依赖分析、完整 C++ 调用栈或 CPU DispatchStub/指令集选择，也不把 `torch._decomp` 当作 eager Composite 图。
-8. 数据范围是 `import torch` 后已注册的 `aten::` 算子，非所有第三方 namespace 或任意扩展加载状态。
+### 导出算子信息快照
 
-因此本版可用于定位入口、查看证据和辅助接入决策，不输出无条件的“必须 impl 列表”。
-
-## 重新导出
-
-使用独立的 Python 3.12 CPU 环境。导出器无额外 Python 依赖，严格拒绝非 2.13.0、CUDA/ROCm 构建和检测到的已重命名 PrivateUse1 后端。导入 torch 前关闭设备后端自动加载。
+使用独立的 Python 3.12 环境安装固定 CPU 版本：
 
 ```bash
 python -m venv .venv
-# Linux/WSL: source .venv/bin/activate
-# Windows: .venv\Scripts\Activate.ps1
+# Linux / WSL: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -r requirements-export.txt
-python scripts/export_snapshot.py --with-traces
+python scripts/export_snapshot.py --with-traces --output ./snapshot-output
 ```
 
-也可使用已有的 `2.13.0+cpu` 环境，无需重复安装。`--output <directory>` 指定输出目录；不传 `--with-traces` 会生成不含执行案例的注册快照。不要在同时有浏览器读取的生产目录中重新导出；先导出到暂存目录并验证，再整体替换网站。
+导出器读取 schema、直接注册、有效分发表和配套 `native_functions.yaml`；`--with-traces` 同时采集辅助 CPU Profiler 案例。它不会生成 Dispatcher 插桩调用链，也不会执行全量算子。检查暂存输出后，再更新 `public/data/` 中对应文件，保留独立采集的 `traces-v2.json`。
 
-随仓库提供的快照使用 WSL Ubuntu-24.04、Python 3.12 和 PyTorch 2.13.0+cpu 生成。可在其他兼容 CPU 环境中运行同一导出脚本。
+数据格式和解析逻辑绑定 PyTorch 2.13.0，使用内部诊断 API；升级版本需要重新检查解析规则，不能只替换版本号。
 
-导出不会执行全量算子，只查询注册信息；执行案例使用脚本中明确构造的 CPU 输入。所有时间戳保存在 UTC，具体构建信息以快照 metadata 为准。
-
-## 数据与实现结构
+## 项目结构
 
 ```text
 public/
-  index.html, style.css, app.mjs, model.mjs
+  index.html                   # 调用链首页
+  traces.html                  # 兼容的调用链入口
+  trace-app.mjs, trace-model.mjs
+  trace-help.mjs, trace.css     # 术语说明与工作台样式
+  operators.html               # API 签名与算子信息页
+  app.mjs, model.mjs, schema.mjs
   data/
-    index.json             # 元数据、可搜索目录、分片映射
-    ops/00.json.gz ...     # 32 个按名称哈希分片的完整算子记录
-    scenarios.json         # 实际 CPU Profiler 事件树
+    traces-v2.json             # Dispatcher 真实运行快照
+    index.json, ops/*.json.gz  # 算子目录与完整记录
+    scenarios.json            # 辅助 CPU Profiler 数据
 scripts/
-  export_snapshot.py       # PyTorch 运行时导出与场景执行
-  snapshot_model.py        # dump 解析和显式源码元数据提取
-  serve.mjs, build.mjs     # 无依赖本地服务器与静态构建
-  verify.mjs              # 全量数据完整性校验
-tests/
-  model.test.mjs
-  test_snapshot_model.py
+  collect_traces.py            # 隔离子进程采集调用链
+  trace_scenarios*.py          # 内置场景与输入定义
+  trace_model.py, trace_privacy.py
+  export_snapshot.py, snapshot_model.py
+  build_trace.sh, patch_torch.py
+  serve.mjs, build.mjs, verify.mjs
+trace/                        # Dispatcher 插桩、参考后端及采集文档
+tests/                        # 前端模型、schema、解析器与脱敏测试
+.github/workflows/pages.yml    # 自动检查、构建与发布
 ```
 
-格式版本为 `metadata.format_version = 1`。一个算子记录含 `schema`、`registrations`、`computed`、`native`、`raw_dump`、`raw_table`。`execution_verified: false` 表示未据此验证后端支持，不否认另有 CPU 场景观测。
-
-直接注册来自 `_dispatch_dump`，有效表项来自 `_dispatch_dump_table`，schema 来自 `_dispatch_find_schema_or_throw`。这些是 PyTorch 内部诊断 API，升级版本时必须重新检查解析规则。未知表项类型保留为 `other`，未知表格行格式直接中止导出。
-
-源码提取器只识别 `- func:` 块及显式字段，完整 YAML 块同时保留；不尝试实现通用 YAML 解析或重写 torchgen 默认逻辑。
-
-## 验证和部署
+## 检查与部署
 
 ```bash
 npm test
 npm run verify
-python -m unittest discover -s tests -p test_snapshot_model.py
+python -m unittest discover -s tests -p 'test_*.py'
 npm run build
 npm run preview
 ```
 
-`verify` 检查全部分片、目录一致性、schema、分类、delegate 目标、场景树，以及 computed table 的逐行无损还原。
+`verify` 检查算子分片、schema、delegate 目标、注册表还原、运行事件完整性、构建来源和公开数据脱敏。Python 测试需要 Python 环境，但不需要安装 PyTorch。
 
-`npm run build` 把 `public/` 复制到 `dist/`。将 **dist 的内容**部署到任意静态 HTTP 托管即可，无运行时后端、无外部字体/CDN。路径都是相对路径，支持子目录部署。`.mjs` 应以 JavaScript MIME 提供；`.json.gz` 可作为普通二进制文件提供，浏览器会解压，也兼容主机通过 `Content-Encoding: gzip` 自动解压。
+构建将 `public/` 复制到 `dist/`，可将 **dist 目录中的内容**部署到静态 HTTP 托管。站点使用相对路径，支持子目录部署；服务器应为 `.mjs` 提供 JavaScript MIME 类型。`.json.gz` 支持浏览器解压，也兼容服务器通过 `Content-Encoding: gzip` 解压。
 
-### GitHub Actions 自动发布
+仓库通过 GitHub Actions 自动发布到 GitHub Pages：推送到 `main` 后运行测试、数据校验和构建，成功后发布；Pull request 只检查和构建。仓库的 **Settings → Pages → Source** 应设为 **GitHub Actions**。
 
-`.github/workflows/pages.yml` 在每次推送到 `main` 时自动运行 JavaScript 测试、Python 解析器测试、全量快照校验和静态构建，然后发布到 GitHub Pages。Pull request 只测试和构建，不发布；也可在 Actions 页面手动运行工作流。
+CI 使用已提交的快照，不安装 PyTorch，也不自动重新采集数据。
 
-仓库的 Settings → Pages → Source 使用 **GitHub Actions**。工作流使用 GitHub 提供的临时令牌与 OIDC，不需要额外保存个人访问令牌。
+## 参与贡献
 
-CI 使用已提交的 PyTorch 2.13.0 数据快照，不安装 PyTorch，也不会自动升级或重新生成数据。更新数据时，在固定版本的 CPU 环境运行导出器，将 `public/data/` 的更新提交并推送即可。发布时整体替换构建产物，避免旧索引与新分片混用。
+欢迎补充真实运行场景、改进分发解释或修复界面问题。反馈时请附上案例或算子的深链接、输入条件、预期行为和实际结果。提交数据变更时，请同时提供可复现的采集脚本与来源，保留观察结果和推断之间的区别，并避免包含本机路径或私人信息。
 
-## 后续扩展方向
-
-- 加载后端前后两个注册快照的差异视图。
-- 绑定具体输入条件、附源码证据的 Composite 依赖标注。
-- 目标模型或工作负载的算子需求与后端覆盖差集。
-- 扩展训练、更多输入组合和后端能力配置的真实 dispatch/redispatch 轨迹。
-
-PyTorch 源码和元数据归 PyTorch 贡献者所有；参见 `THIRD_PARTY_NOTICES.md`。
+PyTorch 源码与元数据的归属及相关声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
