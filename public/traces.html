@@ -11,6 +11,7 @@
 <label class="search-label" for="case-search">搜索</label><input id="case-search" type="search" placeholder="add、conv2d、layer_norm…" autocomplete="off">
 <label for="search-scope">搜索范围</label><select id="search-scope"><option value="entry">案例入口</option><option value="chain">链内算子</option></select>
 <p id="search-hint" class="hint">匹配案例名称与脚本入口，不混入内部依赖。</p>
+<p class="hint">带点状下划线的术语可悬停查看说明，也支持键盘聚焦或触屏点按；按 Esc 关闭提示。</p>
 <div class="catalog-filters"><label for="group-filter">分类</label><select id="group-filter"><option value="">全部分类</option></select><label for="backend-filter">后端</label><select id="backend-filter"><option value="">全部后端</option><option value="cpu">CPU 基线</option><option value="atlas-reference">PrivateUse1</option></select></div>
 <div class="catalog-count"><span id="case-count" role="status"></span><button id="clear-filters">清空筛选</button></div><nav id="case-list" aria-label="匹配运行案例"></nav>
 </aside>

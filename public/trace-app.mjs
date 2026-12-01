@@ -1,4 +1,5 @@
 import {validatePackage, demands, relatedCases, matchingCases, ancestorClosure} from './trace-model.mjs';
+import {help,tip,installTips} from './trace-help.mjs';
 const $ = id => document.getElementById(id);
 const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
 let data, current, selectedEvent;
@@ -31,7 +32,10 @@ function fillCatalog(preferred, keepTrail = false) {
     if (!groups.has(group)) { const g = node('optgroup'); g.label = group; groups.set(group,g); $('case').append(g); }
     const option = node('option',label(c)); option.value = c.id; option.selected = c.id === chosen; groups.get(group).append(option);
     const button=node('button',undefined,'case-result');button.dataset.case=c.id;button.setAttribute('aria-current',String(c.id===chosen));
-    const small=node('small');small.append(node('span',c.backend==='cpu' ? 'CPU 基线' : `PrivateUse1 · ${c.profile==='add-out' ? 'add.out' : c.policy}`),node('span',c.outcome==='ok'?'通过':c.events.some(e=>e.gap)?'缺口':'实现报错','outcome-'+c.outcome));
+    const state=c.outcome==='ok'?'ok':c.events.some(e=>e.gap)?'gap':'error';
+    const config=help[c.backend==='cpu'?'cpu':c.profile==='add-out'?'add-out':c.policy];
+    const small=node('small');small.append(tip(node('span',c.backend==='cpu' ? 'CPU 基线' : `PrivateUse1 · ${c.profile==='add-out' ? 'add.out' : c.policy}`),config,false),tip(node('span',{ok:'通过',gap:'缺口',error:'实现报错'}[state],'outcome-'+c.outcome),help[state],false));
+    tip(button,help[state]+' '+config);
     button.append(node('strong',c.context?.title || c.name),node('code',c.name),small);
     button.addEventListener('click',()=>{returnTrail.length=0;$('case').value=c.id;renderCase();});$('case-list').append(button);
   }
@@ -43,14 +47,14 @@ function fillCatalog(preferred, keepTrail = false) {
 }
 function table(headers, rows) {
   const wrap = node('div', undefined, 'trace-table-wrap'), t = node('table', undefined, 'trace-table');
-  const head = node('thead'), tr = node('tr'); headers.forEach(h => tr.append(node('th', h))); head.append(tr); t.append(head);
+  const head = node('thead'), tr = node('tr'); headers.forEach(h => tr.append(tip(node('th', h),help[h]))); head.append(tr); t.append(head);
   const body = node('tbody'); rows.forEach(row => { const r = node('tr'); row.forEach(value => r.append(node('td', value))); body.append(r); }); t.append(body); wrap.append(t); return wrap;
 }
 function showEvent(event) {
   selectedEvent = event.id; route();
   const detail = $('event-detail'); detail.replaceChildren(node('h2', event.op));
   for (const [name, value] of [['入口', event.kind], ['Dispatch key', event.key], ['有效 keyset', event.keyset], ['TLS included', event.tls_included], ['TLS excluded', event.tls_excluded], ['表项类型', event.boundary], ['注册来源 key', event.origin_key], ['源码位置（脱敏）', event.origin], ['lookup / completion', `${event.selected ? 'selected' : 'not selected'} / ${event.status}`], ['事件 / 父事件', `${event.id} / ${event.parent ?? 'root'}`]]) {
-    const p = node('div', undefined, 'trace-property'); p.append(node('strong', name), node('code', value ?? '未知')); detail.append(p);
+    const p = node('div', undefined, 'trace-property'); p.append(tip(node('strong', name),help[name]), node('code', value ?? '未知')); detail.append(p);
   }
   if (event.inside_cpu_fallback) detail.append(node('p', event.key === 'PrivateUse1' ? '此事件是 CPU fallback 内部的后端基础设施路径；分配、拷贝等仍需要后端支持。' : '此事件位于 CPU fallback 内部，其 CPU 计算不计作 PrivateUse1 计算实现要求。', 'note'));
   if (event.inside_host_bridge) detail.append(node('p', '参考后端直接实现中的主机计算，仅用于演示。', 'note'));
@@ -109,7 +113,7 @@ function renderCase() {
   for(const button of $('case-list').querySelectorAll('button[data-case]')) button.setAttribute('aria-current',String(button.dataset.case===current.id));
   $('node-search').value = '';
   const summary = $('case-summary'), badges = node('div', undefined, 'trace-summary');
-  [current.context?.expression || current.name, `${current.events.length} 个事件`, `执行：${current.outcome}`, `结果校验：${current.validation || '未执行'}`].forEach(s => badges.append(node('span', s)));
+  [current.context?.expression || current.name, `${current.events.length} 个事件`, `执行：${current.outcome}`, `结果校验：${current.validation || '未执行'}`].forEach((s,i) => badges.append(tip(node('span', s),[null,help['事件数'],help[current.outcome==='ok'?'ok':current.events.some(e=>e.gap)?'gap':'error'],help['校验']][i])));
   summary.replaceChildren(badges);
   const inputs = node('details'); inputs.append(node('summary', '输入与采集上下文'), node('pre', JSON.stringify(current.context, null, 2))); summary.append(inputs);
   if (current.error) {
@@ -120,6 +124,7 @@ function renderCase() {
     const d = node('details', undefined, 'trace-node ' + e.boundary + (e.status === 'error' ? ' failed' : '') + (e.inside_cpu_fallback || e.inside_host_bridge ? ' bridge' : '')); d.open = true; d.dataset.event = e.id;
     const s = node('summary'), b = node('button', e.op); b.type = 'button'; b.dataset.event = e.id; b.setAttribute('aria-pressed', 'false');
     b.append(node('small', `${e.kind} → ${e.key} · ${e.origin_key || e.boundary} · ${e.status}`));
+    tip(b,e.gap ? help.gap : e.status==='error' ? help['失败传播'] : e.inside_cpu_fallback || e.inside_host_bridge ? help['灰色：回退或主机桥接内部'] : e.boundary==='composite' ? help.Composite : help['入口']);
     b.addEventListener('click', ev => { ev.preventDefault(); showEvent(e); }); s.append(b); d.append(s);
     (parents.get(e.parent) || tree).append(d); parents.set(e.id, d);
   }
@@ -157,5 +162,11 @@ $('focus-error').addEventListener('click',()=>{if(!current)return;$('node-search
 $('reset-tree').addEventListener('click',()=>{$('node-search').value='';filterTree(null,'完整调用树');for(const d of $('tree').querySelectorAll('details'))d.open=true;$('expand').textContent='收起全部';});
 $('copy-link').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);$('tree-status').textContent='当前案例与选中事件的链接已复制。';}catch{$('tree-status').textContent='请从地址栏复制当前链路链接。';}});
 $('expand').addEventListener('click', () => { const all = [...$('tree').querySelectorAll('details')]; const open = all.some(d => !d.open); all.forEach(d => d.open = open); $('expand').textContent = open ? '收起全部' : '展开全部'; });
+for(const el of document.querySelectorAll('.tree-legend span')) {
+  if(el.textContent==='灰色：回退内部')el.textContent='灰色：回退或主机桥接内部';
+  tip(el,help[el.textContent]);
+}
+tip($('focus-error'),help['失败路径']);tip($('search-scope'),help['搜索范围']);
+installTips();
 try { const response = await fetch('./data/traces-v2.json'); if (!response.ok) throw new Error(`HTTP ${response.status}`); load(await response.json(), '内置真实运行快照'); }
 catch (error) { $('load-status').textContent = '调用链数据载入失败，请刷新重试。' + error.message; }
