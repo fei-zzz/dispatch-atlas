@@ -9,13 +9,13 @@ GitHub 仓库：<https://github.com/fei-zzz/dispatch-atlas>
 
 ## V2 调用链工作台
 
-入口：[调用链工作台](https://fei-zzz.github.io/dispatch-atlas/traces.html)。保留原有算子注册库，新增独立源码插桩采集器和主机内存 PrivateUse1 参考后端。
+首页：[调用链工作台](https://fei-zzz.github.io/dispatch-atlas/)。[API 签名与信息](https://fei-zzz.github.io/dispatch-atlas/operators.html) 默认展示 ATen schema 的参数、默认值、关键字限制、返回值及重载，注册和源码信息作为辅助视图。ATen schema 不等同于 Python API 签名。旧 `traces.html` 链接继续可用，旧首页 `#op=...` 链接自动转到信息页。
 
 - 按实际运行展开 Dispatcher 调用与 redispatch，查看 keyset、TLS、注册来源和失败位置。
 - 对照 CPU、PrivateUse1 严格模式、增加实现后的配置和显式 CPU fallback。
 - 汇总已观察到的后端缺口，排除已识别 CPU fallback 内部依赖；比较两次运行的事件计数差异。
 - 网站专注于浏览预先采集的数据，不提供本地文件导入，也不在浏览器执行脚本。
-- 130 种场景、266 组真实运行、2,289 个 Dispatcher 事件；新增卷积池化、上采样、注意力、损失、排序、创建转换和原地操作。
+- 170 种场景、346 组真实运行、3,223 个 Dispatcher 事件；新增卷积池化、上采样、注意力、损失、排序、创建转换和原地操作。
 - 三栏工作台：左侧场景目录、中间调用树、右侧事件证据；支持分类筛选、失败路径定位、关联调用链导航和事件深链接。
 - 搜索分为“案例入口”和“链内算子”，默认不匹配内部依赖；名称归一化、完整词优先与无结果时的前缀匹配避免无关结果，目录和运行选择框同步切换。
 - 删除运行注册表原文；发布数据移除绝对本机路径、Python 堆栈与进程标识，CI 检查包括 gzip 分片的隐私回归。

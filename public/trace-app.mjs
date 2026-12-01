@@ -60,7 +60,7 @@ function showEvent(event) {
   if (event.inside_host_bridge) detail.append(node('p', '参考后端直接实现中的主机计算，仅用于演示。', 'note'));
   if (event.gap) detail.append(node('p', '实际 lookup 未成功。这是本次输入遇到的分发缺口。', 'note'));
   else if (event.status === 'error') detail.append(node('p','入口查找成功，但本次执行抛错；这不等同于缺少注册。请结合子调用及案例错误判断原因。','note'));
-  const link = node('a', '查看 v1 算子注册快照（不同构建）'); link.href = './#op=' + encodeURIComponent(event.op); detail.append(link);
+  const link = node('a', '查看 API 签名与算子信息（独立 CPU 快照）'); link.href = './operators.html#op=' + encodeURIComponent(event.op); detail.append(link);
   for (const button of $('tree').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.event === String(event.id)));
 }
 function captureLocation() {
@@ -151,6 +151,8 @@ function load(packageData, source) {
   $('demands').replaceChildren(gaps.length ? table(['算子', '阻塞案例数', 'fallback 案例数'], gaps.map(d => [d.op, d.blocked.size, d.fallback.size])) : node('p', '这些案例未观察到 PrivateUse1 缺口；未测试的算子状态仍未知。'));
   $('workbench').hidden = false; $('load-status').textContent = `${source} · ${new Set(data.cases.map(c=>c.name)).size} 种场景 / ${data.cases.length} 组运行`;
   fillCatalog(data.cases.some(c=>c.id === initial.get('case')) ? initial.get('case') : preferred?.id);
+  const requestedOperator=new URLSearchParams(location.search).get('operator');
+  if(requestedOperator){$('search-scope').value='chain';$('case-search').value=requestedOperator;fillCatalog();}
   const event = initial.has('event') && current?.events.find(e=>e.id === Number(initial.get('event'))); if (event) showEvent(event);
 }
 $('case').addEventListener('change',()=>{returnTrail.length=0;renderCase();});

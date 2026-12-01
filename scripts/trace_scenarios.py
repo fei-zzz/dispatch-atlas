@@ -1,5 +1,6 @@
 """Deterministic eager forward examples; operations inside lambdas are captured."""
 from trace_scenarios_extended import extra_scenarios
+from trace_scenarios_more import more_scenarios
 
 CASE_NAMES = [
     'reshape-contiguous', 'reshape-transposed', 'repeat', 'stack', 'add', 'sin', 'linear',
@@ -10,6 +11,7 @@ CASE_NAMES = [
     'matmul-vector', 'matmul-matrix', 'matmul-batched', 'view-add-reshape', 'linear-relu',
 ]
 CASE_NAMES += list(extra_scenarios(None))
+CASE_NAMES += list(more_scenarios(None))
 
 def scenario(torch, name, device):
     f = torch.nn.functional
@@ -55,6 +57,7 @@ def scenario(torch, name, device):
         'linear-relu': ('组合脚本', '线性层接 ReLU', 'F.relu(F.linear(x, y))', lambda x,y: f.relu(f.linear(x,y))),
     }
     calls.update(extra_scenarios(torch))
+    calls.update(more_scenarios(torch))
     host = torch.arange(12,dtype=torch.float32).reshape(3,4)
     host_y = torch.ones_like(host)
     x,y = host.to(device),host_y.to(device)

@@ -56,8 +56,8 @@ for (const scenario of scenarios) {
 console.log(`Verified ${index.operators.length} operators, ${declaredDelegates} structured delegates, ${scenarios.length} real CPU scenarios. Raw computed tables round-trip exactly.`);
 
 const traces = validatePackage(JSON.parse(await readFile(new URL('traces-v2.json', data), 'utf8')));
-assert.equal(traces.cases.length, 266);
-assert.equal(new Set(traces.cases.map(c=>c.name)).size, 130);
+assert.equal(traces.cases.length, 346);
+assert.equal(new Set(traces.cases.map(c=>c.name)).size, 170);
 const gapNames = new Set(['stack','add','sin','linear','cat','add-scalar','add-broadcast','mul','div','exp','pow','sum','mean','amax','softmax','log-softmax','relu','gelu','layer-norm','linear-bias','matmul-vector','matmul-matrix','matmul-batched','view-add-reshape','linear-relu']);
 const backendHash = createHash('sha256').update(await readFile(new URL('../trace/reference_backend.cpp', import.meta.url))).digest('hex');
 for (const c of traces.cases) {
@@ -86,9 +86,9 @@ const strictAdd = traces.cases.find(c => c.id === 'atlas-reference-foundation-st
 assert(strictAdd.events.some(e => e.op === 'aten::add.Tensor' && e.boundary === 'composite'));
 assert(strictAdd.events.some(e => e.op === 'aten::add.out' && e.gap));
 for (const op of ['aten::add.out','aten::cat.out','aten::mm.out','aten::sin.out','aten::native_batch_norm','aten::bmm.out']) assert(demands(traces.cases).some(d=>d.op===op));
-assert.equal(traces.cases.filter(c=>c.outcome==='ok').length,160);
+assert.equal(traces.cases.filter(c=>c.outcome==='ok').length,205);
 for(const name of new Set(traces.cases.map(c=>c.name))) {
   assert(traces.cases.some(c=>c.name===name && c.backend==='cpu'));
   assert(traces.cases.some(c=>c.name===name && c.backend==='atlas-reference' && c.profile==='foundation' && c.policy==='strict'));
 }
-console.log('Verified 266 complete captures across 130 scenarios: 160 validated successes, 104 lookup gaps, 2 explicit convolution stubs.');
+console.log('Verified 346 complete captures across 170 scenarios: 205 validated successes, 139 lookup gaps, 2 explicit convolution stubs.');

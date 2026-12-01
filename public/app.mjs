@@ -1,9 +1,11 @@
 import { labels, kindOf, explanation, filterOperators, registrationOrigin, sourceURL, eventDepth, escapeHTML as e } from './model.mjs';
 
 const $ = selector => document.querySelector(selector);
-const state = { index: null, scenarios: [], name: '', tab: 'graph', key: 'PrivateUse1', limit: 100, record: null, request: 0 };
+import {parseSchema} from './schema.mjs';
+
+const state = { index: null, scenarios: [], name: '', tab: 'signature', key: 'PrivateUse1', limit: 100, record: null, request: 0 };
 const cache = new Map();
-const tabs = [['graph', '分发关系'], ['table', '注册与分发表'], ['source', '源码映射'], ['scenarios', '执行案例'], ['guide', '如何判断要不要实现']];
+const tabs = [['signature', '签名与参数'], ['graph', '分发关系'], ['table', '注册与分发表'], ['source', '源码映射'], ['scenarios', '执行案例'], ['guide', '如何判断要不要实现']];
 const badge = kind => `<span class="badge ${e(kind)}">${e(labels[kind] || kind)}</span>`;
 const nativeURL = native => `https://github.com/pytorch/pytorch/blob/${encodeURIComponent(state.index.metadata.git_version || 'v2.13.0')}/aten/src/ATen/native/native_functions.yaml#L${native.line}`;
 
@@ -51,7 +53,7 @@ async function loadRoute() {
   if (!state.index) return;
   const params = new URLSearchParams(location.hash.slice(1));
   state.name = params.get('op') || 'aten::add.Tensor';
-  state.tab = tabs.some(([id]) => id === params.get('tab')) ? params.get('tab') : 'graph';
+  state.tab = tabs.some(([id]) => id === params.get('tab')) ? params.get('tab') : 'signature';
   state.key = state.index.metadata.dispatch_keys.includes(params.get('key')) || params.get('key') === 'PrivateUse1' ? params.get('key') : 'PrivateUse1';
   renderList();
   const summary = state.index.operators.find(op => op.name === state.name);
@@ -83,15 +85,25 @@ function renderDetail() {
   const siblings = state.index.operators.filter(item => item.name.split('.')[0] === family);
   document.title = `${op.name} · Dispatch Atlas`;
   $('#detail').innerHTML = `
-    <div class="overview-strip"><div><strong>${meta.operator_count.toLocaleString()}</strong><span>ATen 重载</span></div><div><strong>${state.index.operators.filter(item => item.composites.length).length.toLocaleString()}</strong><span>含 Composite 注册</span></div><div><strong>${(meta.status_counts.missing || 0).toLocaleString()}</strong><span>PrivateUse1 无表项</span></div><div><strong>${meta.scenario_count}</strong><span>CPU 执行案例</span></div></div>
-    <div class="operator-heading"><div><div class="eyebrow">ATEN / OPERATOR DETAIL</div><h2>${e(op.name)}</h2><p>以重载为单位理解注册、有效入口与实现依据。</p></div><button class="quiet" data-download>导出此算子 JSON</button></div>
+    <p class="note">PyTorch ${e(meta.torch_version)} · ${meta.operator_count.toLocaleString()} 个 ATen 重载 · CPU 注册快照</p>
+    <div class="operator-heading"><div><div class="eyebrow">ATEN / OPERATOR DETAIL</div><h2>${e(op.name)}</h2><p>查看 ATen schema、参数及返回值。此签名属于 Dispatcher 算子，不等同于 torch Python API 的签名。</p></div><button class="quiet" data-download>导出此算子 JSON</button></div>
     <div class="schema-box"><code>${e(op.schema)}</code><button class="copy-button" data-copy aria-label="复制算子 schema">复制</button></div>
     ${siblings.length > 1 ? `<div class="siblings"><span>同名重载</span>${siblings.map(item => `<button data-op="${e(item.name)}" class="${item.name === op.name ? 'selected' : ''}">${e(item.name.split('.').slice(1).join('.') || 'default')}</button>`).join('')}</div>` : ''}
     <div class="tabbar" role="tablist" aria-label="详情视图">${tabs.map(([id, label]) => `<button role="tab" aria-selected="${state.tab === id}" aria-controls="panel" id="tab-${id}" tabindex="${state.tab === id ? '0' : '-1'}" data-tab="${id}" class="${state.tab === id ? 'active' : ''}">${label}${id === 'scenarios' ? `<span>${state.scenarios.filter(item => item.operator === op.name).length}</span>` : ''}</button>`).join('')}</div>
     <section id="panel" role="tabpanel" aria-labelledby="tab-${state.tab}">
-      ${state.tab === 'graph' ? renderGraph(op, row) : state.tab === 'table' ? renderTables(op) : state.tab === 'source' ? renderSource(op) : state.tab === 'scenarios' ? renderScenarios(op) : renderGuide()}
+      ${state.tab === 'signature' ? renderSignature(op) : state.tab === 'graph' ? renderGraph(op, row) : state.tab === 'table' ? renderTables(op) : state.tab === 'source' ? renderSource(op) : state.tab === 'scenarios' ? renderScenarios(op) : renderGuide()}
     </section>
     <footer class="detail-footer"><span>真实运行时快照 · ${e(meta.torch_version)}</span><span>注册信息 ≠ 完整执行路径 ≠ 支持性承诺</span></footer>`;
+}
+
+function renderSignature(op) {
+  const schema=parseSchema(op.schema);
+  if(!schema)return '<p>无法拆分此签名，请查看上方原始 schema。</p>';
+  return `<div class="section-heading"><div><h3>参数与返回值</h3><p>按快照中的 ATen schema 展示；默认值保留原文，未推测 Python 包装层的参数规则。</p></div></div>
+    <div class="table-wrap"><table><thead><tr><th>参数名</th><th>类型与别名</th><th>默认值</th><th>传参方式</th></tr></thead><tbody>${schema.parameters.map(p=>`<tr><td><code>${e(p.name)}</code></td><td><code>${e(p.type)}</code></td><td><code>${e(p.default===null?'必需参数':p.default)}</code></td><td>${p.keyword?'仅关键字':'位置或关键字'}</td></tr>`).join('')}</tbody></table></div>
+    <h4>返回值</h4>${schema.returns.length?`<ul>${schema.returns.map(r=>`<li><code>${e(r)}</code></li>`).join('')}</ul>`:'<p>无返回值。</p>'}
+    <h4>如何读类型标记</h4><dl class="glossary"><dt>?</dt><dd>可选类型，可为 None。</dd><dt>[] / [N]</dt><dd>列表类型 / 带长度标记的列表类型。</dd><dt>Tensor(a) / Tensor(a!)</dt><dd>a 是存储别名标记；! 表示该参数涉及写入。返回值使用相同别名标记时，需要留意与输入共享存储的语义。</dd><dt>*</dt><dd>后续参数为仅关键字参数。</dd></dl>
+    <p class="note">此页的注册证据来自独立 CPU 快照。实际 PrivateUse1 执行路径请到<a href="./?operator=${encodeURIComponent(op.name)}">调用链首页查找此算子</a>；没有采集到不代表不需要实现。</p>`;
 }
 
 function renderGraph(op, row) {

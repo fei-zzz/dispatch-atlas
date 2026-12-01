@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#122737">
+  <meta name="description" content="基于真实 PyTorch 2.13.0 CPU 快照的算子 Dispatcher 浏览器，查看 ATen 签名、参数、返回值、重载及注册来源。">
+  <title>Dispatch Atlas · API 签名与信息</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#detail">跳到算子详情</a>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Dispatch Atlas 首页"><span class="brand-mark" aria-hidden="true">D<span>↗</span></span><span>Dispatch Atlas<small>PYTORCH OPERATOR EXPLORER</small></span></a>
+    <div class="top-meta"><a href="./" class="top-button">调用链首页</a><span class="version">PyTorch 2.13.0 <span>CPU</span></span><button id="about-button" class="top-button">快照信息</button></div>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="算子目录">
+      <div class="sidebar-head"><span class="eyebrow">OPERATOR LIBRARY</span><h1>API 签名与信息</h1><p>查询 ATen 参数、返回值与重载。</p></div>
+      <div class="search-wrap"><label class="sr-only" for="search">搜索算子名称或 schema</label><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索算子，如 add.Tensor" autocomplete="off"><kbd>/</kbd></div>
+      <div class="filters"><label for="status">PrivateUse1 表项</label><select id="status"><option value="all">全部状态</option><option value="composite">Composite 入口</option><option value="missing">无表项</option><option value="direct">直接实现</option><option value="fallback">Backend fallback</option><option value="fallthrough">Fallthrough</option><option value="other">其他表项</option></select><label class="check"><input type="checkbox" id="composite-only"> 仅含 Composite 注册</label></div>
+      <div class="list-heading"><span id="result-count" role="status">正在载入目录…</span><span>重载级别</span></div>
+      <nav id="operator-list" aria-label="算子列表"></nav>
+      <button id="more" class="more" hidden>显示更多</button>
+      <div class="sidebar-footer">离线快照 · 无需连接 PyTorch 服务</div>
+    </aside>
+    <main id="detail" tabindex="-1"><div class="loading">正在载入 PyTorch 2.13.0 快照…</div></main>
+  </div>
+  <dialog id="about"><div class="dialog-head"><h2>数据来自哪里</h2><button id="close-about" class="quiet">关闭</button></div><div id="about-content"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
