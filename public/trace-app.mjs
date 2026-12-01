@@ -166,7 +166,7 @@ for(const el of document.querySelectorAll('.tree-legend span')) {
   if(el.textContent==='灰色：回退内部')el.textContent='灰色：回退或主机桥接内部';
   tip(el,help[el.textContent]);
 }
-tip($('focus-error'),help['失败路径']);tip($('search-scope'),help['搜索范围']);
+tip($('focus-error'),help['失败路径']);tip(document.querySelector('label[for="search-scope"]'),help['搜索范围']);
 installTips();
 try { const response = await fetch('./data/traces-v2.json'); if (!response.ok) throw new Error(`HTTP ${response.status}`); load(await response.json(), '内置真实运行快照'); }
 catch (error) { $('load-status').textContent = '调用链数据载入失败，请刷新重试。' + error.message; }
