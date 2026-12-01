@@ -1,13 +1,13 @@
-import {validatePackage, demands, compare, matchingCases, ancestorClosure} from './trace-model.mjs';
+import {validatePackage, demands, relatedCases, matchingCases, ancestorClosure} from './trace-model.mjs';
 const $ = id => document.getElementById(id);
 const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
 let data, current, selectedEvent;
+const returnTrail = [];
 const label = c => `${c.context?.title || c.name} (${c.name}) · ${c.backend} / ${c.profile} / ${c.policy} · ${c.outcome === 'ok' ? '通过' : '失败'}`;
 function route() {
   if (!current) return;
   const params = new URLSearchParams({case:current.id});
   if (selectedEvent !== undefined) params.set('event',selectedEvent);
-  if ($('compare').value) params.set('compare',$('compare').value);
   history.replaceState(null,'','#'+params);
 }
 function filterTree(predicate, description) {
@@ -19,7 +19,8 @@ function filterTree(predicate, description) {
   }
   $('tree-status').textContent = `${description} · 显示 ${visible.size} / ${current.events.length} 个事件${predicate ? '（保留祖先上下文）' : ''}`;
 }
-function fillCatalog(preferred) {
+function fillCatalog(preferred, keepTrail = false) {
+  if (!keepTrail) returnTrail.length = 0;
   const cases = matchingCases(data.cases,$('case-search').value,$('group-filter').value,$('backend-filter').value,$('search-scope').value);
   $('search-hint').textContent = $('search-scope').value === 'chain' ? '仅匹配实际执行过的链内算子；未执行的依赖不会命中。' : '匹配案例名称与脚本入口，不混入内部依赖。';
   $('case').replaceChildren(); const groups = new Map();
@@ -32,7 +33,7 @@ function fillCatalog(preferred) {
     const button=node('button',undefined,'case-result');button.dataset.case=c.id;button.setAttribute('aria-current',String(c.id===chosen));
     const small=node('small');small.append(node('span',c.backend==='cpu' ? 'CPU 基线' : `PrivateUse1 · ${c.profile==='add-out' ? 'add.out' : c.policy}`),node('span',c.outcome==='ok'?'通过':c.events.some(e=>e.gap)?'缺口':'实现报错','outcome-'+c.outcome));
     button.append(node('strong',c.context?.title || c.name),node('code',c.name),small);
-    button.addEventListener('click',()=>{$('case').value=c.id;renderCase();});$('case-list').append(button);
+    button.addEventListener('click',()=>{returnTrail.length=0;$('case').value=c.id;renderCase();});$('case-list').append(button);
   }
   $('case').disabled = cases.length===0;
   if(chosen) $('case').value=chosen;
@@ -58,30 +59,51 @@ function showEvent(event) {
   const link = node('a', '查看 v1 算子注册快照（不同构建）'); link.href = './#op=' + encodeURIComponent(event.op); detail.append(link);
   for (const button of $('tree').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.event === String(event.id)));
 }
-function renderComparison() {
-  if (!current) { $('comparison').hidden = true; return; }
-  const target = data.cases.find(c => c.id === $('compare').value), box = $('comparison'); box.hidden = !target;
-  if (!target) {route();return;}
-  const rows = compare(current, target);
-  box.replaceChildren(node('h2', '对比调用树'), node('p',label(target),'hint'));
-  const compareTree = node('div',undefined,'compare-tree'), parents = new Map();
-  for (const e of target.events) {
-    const d = node('details',undefined,'trace-node' + (e.status === 'error' ? ' failed' : '')); d.open = true;
-    const s = node('summary'); s.append(node('code',e.op),node('small',`${e.kind} → ${e.key} · ${e.origin_key || e.boundary} · ${e.status}`)); d.append(s);
-    (parents.get(e.parent) || compareTree).append(d); parents.set(e.id,d);
+function captureLocation() {
+  return {caseId:current.id,eventId:selectedEvent,filters:['case-search','group-filter','backend-filter','search-scope'].map(id=>[id,$(id).value])};
+}
+function navigateRelated(target, saved) {
+  if (saved) for (const [id,value] of saved.filters) $(id).value=value;
+  else {
+    returnTrail.push(captureLocation());
+    const matches=matchingCases(data.cases,$('case-search').value,$('group-filter').value,$('backend-filter').value,$('search-scope').value);
+    if (!matches.some(c=>c.id===target.id)) {
+      $('case-search').value='';$('group-filter').value='';$('backend-filter').value='';$('search-scope').value='entry';
+    }
   }
-  box.append(compareTree);
-  const diff = node('details'); diff.append(node('summary','展开事件计数差异'),node('p','计数差异受输入、注册配置和提前失败影响，不代表完整支持范围。','hint'),table(['事件签名','当前案例','对比案例'],rows.map(r=>[r.key,r.a,r.b]))); box.append(diff);
-  if (!rows.length) box.append(node('p', '事件计数相同；这不代表参数或执行顺序完全相同。'));
-  route();
+  fillCatalog(target.id,true);
+  const event=saved && current.events.find(e=>e.id===saved.eventId);
+  if (event) showEvent(event);
+  $('tree').focus({preventScroll:true});
+}
+function renderRelated() {
+  const box=$('related-cases');box.replaceChildren();
+  const links=current ? relatedCases(data.cases,current) : [];
+  box.hidden=!current || (!links.length && !returnTrail.length);
+  if (box.hidden) return;
+  const heading=node('div',undefined,'related-heading');heading.append(node('strong','继续探索这条调用链'));
+  if (returnTrail.length) {
+    const back=node('button','返回上一条调用链');back.id='return-trace';
+    back.addEventListener('click',()=>{const saved=returnTrail.pop();navigateRelated(data.cases.find(c=>c.id===saved.caseId),saved);});
+    heading.append(back);
+  }
+  box.append(heading);
+  const list=node('div',undefined,'related-links');
+  for (const link of links) {
+    const button=node('button');button.dataset.relatedCase=link.case.id;
+    button.append(node('strong',link.title),node('small',link.reason));
+    button.addEventListener('click',()=>navigateRelated(link.case));list.append(button);
+  }
+  box.append(list);
 }
 function renderCase() {
+  selectedEvent = undefined;
   current = data.cases.find(c => c.id === $('case').value);
   if (!current) {
     $('scenario-title').textContent='没有匹配场景';
     $('case-summary').textContent = '没有匹配案例，请调整搜索或筛选条件。';
     $('tree').replaceChildren(); $('event-detail').textContent = '没有匹配案例。';
-    $('capabilities').replaceChildren(); $('tree-status').textContent = ''; renderComparison(); return;
+    $('capabilities').replaceChildren(); $('tree-status').textContent = ''; renderRelated(); return;
   }
   $('scenario-title').textContent=current.context?.title || current.name;
   for(const button of $('case-list').querySelectorAll('button[data-case]')) button.setAttribute('aria-current',String(button.dataset.case===current.id));
@@ -110,7 +132,7 @@ function renderCase() {
     if (!capabilities.has(signature)) capabilities.set(signature, [e.op, e.origin_key || e.boundary, e.status, e.inside_cpu_fallback ? '回退基础设施' : '主路径']);
   }
   $('capabilities').replaceChildren(capabilities.size ? table(['算子', '入口来源', '执行状态', '范围'], [...capabilities.values()]) : node('p', '此案例没有实际到达 PrivateUse1，不能据 CPU 结果推导后端支持。'));
-  renderComparison();
+  renderRelated(); route();
 }
 function load(packageData, source) {
   data = validatePackage(packageData);
@@ -118,12 +140,7 @@ function load(packageData, source) {
   $('case-search').value = ''; $('backend-filter').value = '';
   $('group-filter').replaceChildren(); const all = node('option','全部分类'); all.value=''; $('group-filter').append(all);
   for (const group of new Set(data.cases.map(c=>c.context?.group).filter(Boolean))) { const o=node('option',group);o.value=group;$('group-filter').append(o); }
-  for (const id of ['compare']) {
-    $(id).replaceChildren(); if (id === 'compare') { const o = node('option', '不对比'); o.value = ''; $(id).append(o); }
-    data.cases.forEach(c => { const o = node('option', label(c)); o.value = c.id; $(id).append(o); });
-  }
   const preferred = data.cases.find(c => c.backend === 'atlas-reference' && c.name === 'add' && c.profile === 'foundation' && c.policy === 'strict');
-  if (data.cases.some(c=>c.id === initial.get('compare'))) $('compare').value = initial.get('compare');
   $('metadata').textContent = JSON.stringify(data.metadata, null, 2);
   const gaps = demands(data.cases);
   $('demands').replaceChildren(gaps.length ? table(['算子', '阻塞案例数', 'fallback 案例数'], gaps.map(d => [d.op, d.blocked.size, d.fallback.size])) : node('p', '这些案例未观察到 PrivateUse1 缺口；未测试的算子状态仍未知。'));
@@ -131,7 +148,7 @@ function load(packageData, source) {
   fillCatalog(data.cases.some(c=>c.id === initial.get('case')) ? initial.get('case') : preferred?.id);
   const event = initial.has('event') && current?.events.find(e=>e.id === Number(initial.get('event'))); if (event) showEvent(event);
 }
-$('case').addEventListener('change', renderCase); $('compare').addEventListener('change', renderComparison);
+$('case').addEventListener('change',()=>{returnTrail.length=0;renderCase();});
 for (const id of ['case-search','group-filter','backend-filter','search-scope']) $(id).addEventListener(id === 'case-search' ? 'input' : 'change',event=>{if(!event.isComposing)fillCatalog();});
 $('case-search').addEventListener('compositionend',()=>fillCatalog());
 $('clear-filters').addEventListener('click',()=>{$('case-search').value='';$('group-filter').value='';$('backend-filter').value='';$('search-scope').value='entry';fillCatalog();});

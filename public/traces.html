@@ -16,10 +16,10 @@
 </aside>
 <main id="trace-main">
 <div class="workspace-heading"><div><span class="eyebrow">OBSERVED EXECUTION</span><h2 id="scenario-title">执行调用树</h2></div><span class="evidence-tag">真实运行 · 离线快照</span></div>
-<div class="trace-controls"><label for="case">运行案例<select id="case"></select></label><label for="compare">对比案例<select id="compare"><option value="">不对比</option></select></label></div>
+<div class="trace-controls"><label for="case">运行案例<select id="case"></select></label></div>
 <div id="case-summary"></div>
+<nav id="related-cases" aria-label="关联调用链" hidden></nav>
 <div class="trace-layout"><section class="trace-card tree-card"><div class="section-heading"><h2>执行调用树</h2><button id="expand">收起全部</button></div><div class="tree-tools"><label for="node-search">查找节点<input id="node-search" type="search" placeholder="算子 / key / Composite" autocomplete="off"></label><button id="focus-error">失败路径</button><button id="reset-tree">完整树</button><button id="copy-link">复制链接</button></div><div class="tree-legend"><span class="legend-composite">Composite</span><span class="legend-direct">直接实现</span><span class="legend-error">失败传播</span><span>灰色：回退内部</span></div><p id="tree-status" class="hint" role="status"></p><div id="tree" tabindex="-1"></div></section><aside class="trace-card inspector" id="event-detail" aria-live="polite">选择节点查看事件详情。</aside></div>
-<section class="trace-card" id="comparison" hidden></section>
 <div class="supporting-panels"><details class="trace-card"><summary>已观察到的后端缺口</summary><p class="hint">按阻塞案例数排序；失败后未执行的依赖仍未知。</p><div id="demands"></div></details><details class="trace-card"><summary>当前案例的能力证据</summary><p class="hint">仅覆盖此次输入，回退内部的设备拷贝仍需要后端实现。</p><div id="capabilities"></div></details><details class="trace-card"><summary>数据来源与追踪边界</summary><pre id="metadata"></pre></details></div>
 <footer class="trace-footer">参考后端使用主机内存演示 PrivateUse1 接入。CPU 路径不能替代后端依赖；未执行的分支不作推断。</footer>
 </main></div></body></html>

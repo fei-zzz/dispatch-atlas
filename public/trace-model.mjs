@@ -31,17 +31,42 @@ export function demands(cases) {
   return [...result.values()].sort((a, b) => b.blocked.size - a.blocked.size || a.op.localeCompare(b.op));
 }
 
-export function compare(a, b) {
-  const count = c => {
-    const result = new Map();
-    for (const e of c.events) {
-      const key = `${e.op} · ${e.key} · ${e.boundary}`;
-      result.set(key, (result.get(key) || 0) + 1);
+// Only explicit scenario variants are related; event overlap alone is not evidence.
+const variantPairs = [
+  ['reshape-contiguous','reshape-transposed'],
+  ['flatten','flatten-transposed'],
+  ['add','add-broadcast'],
+  ['add','add-scalar'],
+];
+export function relatedCases(cases, current) {
+  const conditions = c => c.context?.inputs && JSON.stringify({
+    expression:c.context.expression, setup:c.context.setup, mode:c.context.mode,
+    inputs:c.context.inputs.map(({name,shape,stride,dtype,requires_grad})=>({name,shape,stride,dtype,requires_grad}))
+  });
+  const sameConditions = c => conditions(current) && conditions(c) === conditions(current);
+  const result = [];
+  for (const c of cases) {
+    if (c.id === current.id) continue;
+    let title, reason;
+    if (c.name === current.name && sameConditions(c)) {
+      if (current.backend !== 'cpu' && c.backend === 'cpu' && c.profile === 'foundation' && c.policy === 'strict') {
+        title='查看 CPU 路径'; reason='相同脚本与输入规格；CPU 路径不代表后端实现要求。';
+      } else if (current.backend === 'cpu' && c.backend === 'atlas-reference' && c.profile === 'foundation' && c.policy === 'strict') {
+        title='查看 PrivateUse1 路径'; reason='相同脚本与输入规格，使用基础注册与严格模式。';
+      } else if (current.backend === 'atlas-reference' && c.backend === current.backend && c.policy === current.policy && [current.profile,c.profile].sort().join() === 'add-out,foundation') {
+        title=c.profile === 'add-out' ? '查看补充 add.out 后的路径' : '查看补充 add.out 前的路径';
+        reason='相同输入与策略，仅切换参考后端实现配置。';
+      } else if (current.backend === 'atlas-reference' && c.backend === current.backend && c.profile === current.profile && [current.policy,c.policy].sort().join() === 'explore,strict') {
+        title=c.policy === 'explore' ? '查看允许 CPU 回退的路径' : '查看严格模式路径';
+        reason='相同输入与注册配置，切换回退策略；回退不等于后端计算实现。';
+      }
+    } else if (c.backend === current.backend && c.profile === current.profile && c.policy === current.policy && variantPairs.some(pair=>pair.includes(current.name) && pair.includes(c.name))) {
+      title='输入变体：' + (c.context?.title || c.name);
+      reason='保持后端配置；具体输入与脚本差异见各案例的采集上下文。';
     }
-    return result;
-  };
-  const left = count(a), right = count(b);
-  return [...new Set([...left.keys(), ...right.keys()])].map(key => ({key, a: left.get(key) || 0, b: right.get(key) || 0})).filter(r => r.a !== r.b);
+    if (title) result.push({case:c,title,reason});
+  }
+  return result;
 }
 
 export function normalizeSearch(text) {

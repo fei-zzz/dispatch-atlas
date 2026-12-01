@@ -1,8 +1,34 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validatePackage, demands, compare, matchingCases, ancestorClosure, normalizeSearch} from '../public/trace-model.mjs';
+import {readFileSync} from 'node:fs';
+import {validatePackage, demands, relatedCases, matchingCases, ancestorClosure, normalizeSearch} from '../public/trace-model.mjs';
 const event = (id, parent = null, extra = {}) => ({id,parent,op:'aten::sin',key:'PrivateUse1',kind:'call',boundary:'missing',status:'error',gap:true,...extra});
 const example = events => ({format:'dispatch-atlas-trace',version:2,metadata:{torch_version:'2.13.0'},cases:[{id:'one',name:'sin',backend:'atlas-reference',profile:'foundation',policy:'strict',outcome:'error',events}]});
+const captures=JSON.parse(readFileSync(new URL('../public/data/traces-v2.json',import.meta.url))).cases;
+test('related navigation uses recorded counterparts and explicit input variants',()=>{
+  const current=captures.find(c=>c.id==='atlas-reference-foundation-strict-add');
+  const links=relatedCases(captures,current);
+  assert.deepEqual(links.map(l=>l.case.id).sort(),[
+    'cpu-foundation-strict-add','atlas-reference-add-out-strict-add',
+    'atlas-reference-foundation-strict-add-broadcast','atlas-reference-foundation-strict-add-scalar'
+  ].sort());
+  const incompatible=structuredClone(captures.find(c=>c.id==='cpu-foundation-strict-add'));
+  incompatible.context.inputs[0].dtype='torch.float64';
+  assert.equal(relatedCases([incompatible],current).length,0);
+  for(const c of captures) for(const link of relatedCases(captures,c)) {
+    assert.notEqual(link.case.id,c.id);
+    assert.ok(relatedCases(captures,link.case).some(back=>back.case.id===c.id) || c.profile==='add-out' || c.policy==='explore');
+  }
+});
+test('fallback and noncontiguous variants retain their configuration context',()=>{
+  const sin=captures.find(c=>c.id==='atlas-reference-foundation-strict-sin');
+  assert.ok(relatedCases(captures,sin).some(l=>l.case.policy==='explore' && l.title.includes('CPU 回退')));
+  const reshape=captures.find(c=>c.id==='atlas-reference-foundation-strict-reshape-contiguous');
+  const variant=relatedCases(captures,reshape).find(l=>l.case.name==='reshape-transposed');
+  assert.equal(variant.case.backend,reshape.backend);
+  assert.equal(variant.case.profile,reshape.profile);
+  assert.equal(variant.case.policy,reshape.policy);
+});
 test('bundled data validation rejects cycles, duplicates and incompatible versions', () => {
   assert.equal(validatePackage(example([event(1),event(2,1)])).cases.length,1);
   assert.throws(() => validatePackage(example([event(1,1)])));
@@ -12,10 +38,6 @@ test('bundled data validation rejects cycles, duplicates and incompatible versio
 test('requirements exclude CPU and events behind CPU fallback, deduplicate cases', () => {
   const c = example([event(1),event(2),event(3,null,{key:'CPU'}),event(4,null,{op:'aten::mm',inside_cpu_fallback:true})]).cases;
   const rows = demands(c); assert.equal(rows.length,1); assert.equal(rows[0].blocked.size,1);
-});
-test('comparison exposes changes in dispatch count and registration boundary', () => {
-  const a = {events:[event(1),event(2)]}, b = {events:[event(1,null,{boundary:'direct'})]};
-  assert.deepEqual(compare(a,b).map(r=>[r.a,r.b]),[[2,0],[0,1]]);
 });
 test('node search retains ancestors without unrelated siblings',()=>{
   const events=[event(1),event(2,1),event(3,1),event(4,2)];
