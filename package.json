@@ -2,6 +2,7 @@
   "name": "dispatch-atlas",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "description": "Offline PyTorch 2.13.0 Dispatcher explorer",
   "scripts": {

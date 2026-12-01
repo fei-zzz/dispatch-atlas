@@ -151,4 +151,12 @@ CI 使用已提交的快照，不安装 PyTorch，也不自动重新采集数据
 
 欢迎补充真实运行场景、改进分发解释或修复界面问题。反馈时请附上案例或算子的深链接、输入条件、预期行为和实际结果。提交数据变更时，请同时提供可复现的采集脚本与来源，保留观察结果和推断之间的区别，并避免包含本机路径或私人信息。
 
-PyTorch 源码与元数据的归属及相关声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+## 许可证
+
+Copyright © 2026 fei-zzz。
+
+除另有声明的第三方内容外，Dispatch Atlas 采用 **GNU General Public License v3.0 only（SPDX: GPL-3.0-only）**。完整条款见 [LICENSE](LICENSE)，项目版权与授权声明见 [COPYRIGHT](COPYRIGHT)。
+
+允许使用、修改和商业使用。分发受本许可证覆盖的修改版本时，须按 GPLv3 授权并依照条款向接收者提供对应源码，保留版权与许可声明，标明修改及日期。仅私下修改、不分发时，不要求公开源码。项目不提供任何担保，具体权利与义务以许可证全文为准。
+
+PyTorch 源码、元数据及其他第三方内容保留各自原有的版权和许可；项目许可证不替代这些声明。详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [PyTorch 许可证](public/data/PYTORCH_LICENSE.txt)。
