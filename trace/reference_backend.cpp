@@ -100,6 +100,29 @@ void fallback(const c10::OperatorHandle& op, torch::jit::Stack* stack) {
       "ATLAS_EXPLORATION_DENIED: ", name, "; CPU fallback allowlist is sin.out, mm.out");
   at::native::cpu_fallback(op, stack, true);
 }
+at::Tensor& store_result(const at::Tensor& result, at::Tensor& out) {
+  TORCH_CHECK(out.sizes() == result.sizes(), "Atlas implementation requires a correctly sized output");
+  auto dst = host_alias(out);
+  dst.copy_(result);
+  return out;
+}
+at::Tensor& mm_out(const at::Tensor& a, const at::Tensor& b, at::Tensor& out) {
+  return store_result(at::mm(host_alias(a), host_alias(b)), out);
+}
+at::Tensor& mul_out(const at::Tensor& a, const at::Tensor& b, at::Tensor& out) {
+  return store_result(at::mul(host_alias(a), host_alias(b)), out);
+}
+at::Tensor& clamp_min_out(const at::Tensor& a, const at::Scalar& min, at::Tensor& out) {
+  return store_result(at::clamp_min(host_alias(a), min), out);
+}
+at::Tensor relu(const at::Tensor& a) {
+  return at::clamp_min(a, 0);
+}
+at::Tensor& cat_out(const at::ITensorListRef& tensors, int64_t dim, at::Tensor& out) {
+  std::vector<at::Tensor> hosts;
+  for (const auto& tensor : tensors) hosts.push_back(host_alias(tensor));
+  return store_result(at::cat(hosts, dim), out);
+}
 }
 TORCH_LIBRARY_IMPL(aten, PrivateUse1, m) {
   m.impl("empty.memory_format", atlas::empty);
@@ -112,6 +135,14 @@ TORCH_LIBRARY_IMPL(aten, PrivateUse1, m) {
   m.impl("unfold", at::native::unfold);
   const char* profile = std::getenv("ATLAS_REFERENCE_PROFILE");
   if (profile && std::string(profile) == "add-out") m.impl("add.out", atlas::add_out);
+  const std::string selected = profile ? profile : "foundation";
+  if (selected == "mm-out" || selected == "mm-relu") m.impl("mm.out", atlas::mm_out);
+  if (selected == "mm-relu") {
+    m.impl("relu", atlas::relu);
+    m.impl("clamp_min.out", atlas::clamp_min_out);
+  }
+  if (selected == "mul-out") m.impl("mul.out", atlas::mul_out);
+  if (selected == "cat-out") m.impl("cat.out", atlas::cat_out);
 }
 TORCH_LIBRARY_IMPL(_, PrivateUse1, m) {
   const char* policy = std::getenv("ATLAS_REFERENCE_POLICY");

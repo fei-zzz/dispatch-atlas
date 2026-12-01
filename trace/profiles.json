@@ -1,0 +1,8 @@
+{
+  "foundation": {"title":"基础注册", "ops":[]},
+  "add-out": {"title":"补充 add.out", "ops":["aten::add.out"]},
+  "mm-out": {"title":"补充 mm.out", "ops":["aten::mm.out"]},
+  "mm-relu": {"title":"补充矩阵乘法与 ReLU", "ops":["aten::mm.out","aten::relu","aten::clamp_min.out"]},
+  "mul-out": {"title":"补充 mul.out", "ops":["aten::mul.out"]},
+  "cat-out": {"title":"补充 cat.out", "ops":["aten::cat.out"]}
+}

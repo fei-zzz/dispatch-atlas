@@ -1,6 +1,7 @@
 """Deterministic eager forward examples; operations inside lambdas are captured."""
 from trace_scenarios_extended import extra_scenarios
 from trace_scenarios_more import more_scenarios
+from trace_variants import VARIANTS, scenario as variant_scenario, input_metadata
 
 CASE_NAMES = [
     'reshape-contiguous', 'reshape-transposed', 'repeat', 'stack', 'add', 'sin', 'linear',
@@ -12,8 +13,10 @@ CASE_NAMES = [
 ]
 CASE_NAMES += list(extra_scenarios(None))
 CASE_NAMES += list(more_scenarios(None))
+CASE_NAMES += list(VARIANTS)
 
 def scenario(torch, name, device):
+    if name in VARIANTS: return variant_scenario(torch,name,device)
     f = torch.nn.functional
     calls = {
         'reshape-contiguous': ('形状与视图', '连续输入 reshape', 'x.reshape(2, 6)', lambda x,y: x.reshape(2,6)),
@@ -65,7 +68,6 @@ def scenario(torch, name, device):
     expected_host,expected_y = host.clone(),host_y.clone()
     group,title,expression,fn = calls[name]
     context = {'expression':expression,'group':group,'title':title,
-        'inputs':[{'name':n,'shape':list(t.shape),'stride':list(t.stride()),'dtype':str(t.dtype),
-                   'device':str(t.device),'requires_grad':t.requires_grad} for n,t in [('x',x),('y',y)]],
+        'inputs':[input_metadata(n,t) for n,t in [('x',x),('y',y)]],
         'setup':'x=arange(12,float32).reshape(3,4); y=ones(3,4); transfers before capture; only reshape-transposed pre-transposes x'}
     return lambda:fn(x,y),lambda:fn(expected_host,expected_y),context

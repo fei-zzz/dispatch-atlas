@@ -1,4 +1,4 @@
-// Dispatch Atlas v2 diagnostic event sink. Tensor values are never inspected.
+// Dispatch Atlas diagnostic event sink. Tensor values are never inspected.
 namespace {
 std::atomic<int64_t> atlas_sequence{0};
 std::mutex atlas_output_mutex;

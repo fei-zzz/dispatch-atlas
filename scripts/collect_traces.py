@@ -17,15 +17,17 @@ from concurrent.futures import ThreadPoolExecutor
 from trace_model import parse_events, enrich, summarize
 from trace_privacy import public_package
 from trace_scenarios import CASE_NAMES, scenario as expanded_scenario
+from trace_variants import VARIANTS
 
 ROOT = Path(__file__).resolve().parents[1]
+PROFILES = json.loads((ROOT / 'trace/profiles.json').read_text())
 
 
 def setup_reference(torch):
     from torch.utils.cpp_extension import load
     os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
     os.environ.setdefault("MAX_JOBS", "2")
-    load(name="atlas_reference_v2", sources=[str(ROOT / "trace/reference_backend.cpp")],
+    load(name="atlas_reference", sources=[str(ROOT / "trace/reference_backend.cpp")],
          extra_cflags=["-O0", "-g0"], is_python_module=False, verbose=False)
     torch.utils.rename_privateuse1_backend("atlas")
     torch._register_device_module("atlas", SimpleNamespace(
@@ -73,7 +75,12 @@ def worker(args):
     names = sorted({row["op"] for row in events})
     registry = {name: {"raw_dump": torch._C._dispatch_dump(name), "raw_table": torch._C._dispatch_dump_table(name)} for name in names}
     enriched_registry, registry_id = enrich(events, registry, args.backend)
+    if args.backend == 'atlas-reference':
+        for op in PROFILES[args.profile]['ops']:
+            if not torch._C._dispatch_has_kernel_for_dispatch_key(op, 'PrivateUse1'):
+                raise RuntimeError(f'Profile registration missing: {op}')
     data = {"id": f"{args.backend}-{args.profile}-{args.policy}-{args.case}", "name": args.case,
+        "implementation": PROFILES[args.profile],
         "backend": args.backend, "profile": args.profile, "policy": args.policy, "device": device,
         "context": {**context, "mode": "eager / no_grad / single-thread caller"},
         "outcome": outcome, "error": error, "validation": validation, "events": events,
@@ -84,17 +91,29 @@ def worker(args):
     (destination / "case.json").write_text(json.dumps(data, ensure_ascii=False))
 
 
+def suite_configs():
+    configs = [("cpu", "foundation", "strict", name) for name in CASE_NAMES]
+    configs += [("atlas-reference", "foundation", "strict", name) for name in CASE_NAMES]
+    configs += [("atlas-reference", "add-out", "strict", "add"),
+                ("atlas-reference", "foundation", "explore", "sin"),
+                ("atlas-reference", "foundation", "explore", "linear")]
+    configs += [("atlas-reference", "add-out", "strict", name) for name in ("add-scalar", "add-broadcast", "view-add-reshape")]
+    extra = {'mm-out':['linear','matmul-matrix','linear-relu'],
+             'mm-relu':['linear-relu'], 'mul-out':['mul','mul-scalar','outer','attention'],
+             'cat-out':['cat','stack','hstack','vstack']}
+    for name,(family,*_) in VARIANTS.items():
+        if family=='add': extra.setdefault('add-out',[]).append(name)
+        if family=='matmul-matrix': extra['mm-out'].append(name)
+    configs += [('atlas-reference',profile,'strict',name) for profile,names in extra.items() for name in names]
+    return configs
+
+
 def collect(args):
     manifest = json.loads(args.build_manifest.read_text())
     if manifest.get("torch_version") != "2.13.0" or manifest.get("trace_format") != 2:
         raise SystemExit("Unsupported build manifest")
     if args.suite:
-        configs = [("cpu", "foundation", "strict", name) for name in CASE_NAMES]
-        configs += [("atlas-reference", "foundation", "strict", name) for name in CASE_NAMES]
-        configs += [("atlas-reference", "add-out", "strict", "add"),
-                    ("atlas-reference", "foundation", "explore", "sin"),
-                    ("atlas-reference", "foundation", "explore", "linear")]
-        configs += [("atlas-reference", "add-out", "strict", name) for name in ("add-scalar", "add-broadcast", "view-add-reshape")]
+        configs = suite_configs()
     else:
         configs = [(args.backend, args.profile, args.policy, args.case)]
     def capture(config):
@@ -130,12 +149,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker")
     parser.add_argument("--build-manifest", type=Path)
-    parser.add_argument("--output", type=Path, default=ROOT / "public/data/traces-v2.json")
+    parser.add_argument("--output", type=Path, default=ROOT / "public/data/traces.json")
     parser.add_argument("--suite", action="store_true")
     parser.add_argument("--jobs",type=int,choices=range(1,5),default=3,help="Isolated capture processes in parallel (1-4)")
     parser.add_argument("--case", choices=CASE_NAMES, default="add")
     parser.add_argument("--backend", choices=["cpu", "atlas-reference", "external"], default="atlas-reference")
-    parser.add_argument("--profile", choices=["foundation", "add-out"], default="foundation")
+    parser.add_argument("--profile", choices=list(PROFILES), default="foundation")
     parser.add_argument("--policy", choices=["strict", "explore"], default="strict")
     parser.add_argument("--script", type=Path, help="Trusted local Python script, executed only on your machine")
     parser.add_argument("--backend-module", help="External backend module to import in the isolated child process")

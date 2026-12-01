@@ -1,4 +1,4 @@
-// Dispatch Atlas v2: diagnostic-only instrumentation, not a production build.
+// Dispatch Atlas: diagnostic-only instrumentation, not a production build.
 class OperatorHandle;
 class TORCH_API AtlasTraceGuard {
  public:

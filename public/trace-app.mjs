@@ -33,8 +33,8 @@ function fillCatalog(preferred, keepTrail = false) {
     const option = node('option',label(c)); option.value = c.id; option.selected = c.id === chosen; groups.get(group).append(option);
     const button=node('button',undefined,'case-result');button.dataset.case=c.id;button.setAttribute('aria-current',String(c.id===chosen));
     const state=c.outcome==='ok'?'ok':c.events.some(e=>e.gap)?'gap':'error';
-    const config=help[c.backend==='cpu'?'cpu':c.profile==='add-out'?'add-out':c.policy];
-    const small=node('small');small.append(tip(node('span',c.backend==='cpu' ? 'CPU 基线' : `PrivateUse1 · ${c.profile==='add-out' ? 'add.out' : c.policy}`),config,false),tip(node('span',{ok:'通过',gap:'缺口',error:'实现报错'}[state],'outcome-'+c.outcome),help[state],false));
+    const config=c.backend==='cpu' ? help.cpu : c.profile==='foundation' ? help[c.policy] : `${c.implementation?.title || c.profile}：额外注册 ${c.implementation?.ops?.join('、') || '见采集上下文'}。使用严格模式，参考实现借助主机计算，不代表硬件原生支持。`;
+    const small=node('small');small.append(tip(node('span',c.backend==='cpu' ? 'CPU 基线' : `PrivateUse1 · ${c.profile==='foundation' ? c.policy : c.profile}`),config,false),tip(node('span',{ok:'通过',gap:'缺口',error:'实现报错'}[state],'outcome-'+c.outcome),help[state],false));
     tip(button,help[state]+' '+config);
     button.append(node('strong',c.context?.title || c.name),node('code',c.name),small);
     button.addEventListener('click',()=>{returnTrail.length=0;$('case').value=c.id;renderCase();});$('case-list').append(button);
@@ -93,12 +93,17 @@ function renderRelated() {
   }
   box.append(heading);
   const list=node('div',undefined,'related-links');
+  const variants=node('details'), variantList=node('div',undefined,'related-links');
+  const variantCount=links.filter(link=>link.case.name!==current.name).length;
+  variants.append(node('summary',`查看输入条件变体（${variantCount}）`),variantList);
   for (const link of links) {
     const button=node('button');button.dataset.relatedCase=link.case.id;
     button.append(node('strong',link.title),node('small',link.reason));
-    button.addEventListener('click',()=>navigateRelated(link.case));list.append(button);
+    button.addEventListener('click',()=>navigateRelated(link.case));
+    (link.case.name!==current.name && variantCount>3 ? variantList : list).append(button);
   }
   box.append(list);
+  if(variantCount>3)box.append(variants);
 }
 function renderCase() {
   selectedEvent = undefined;
@@ -115,6 +120,8 @@ function renderCase() {
   const summary = $('case-summary'), badges = node('div', undefined, 'trace-summary');
   [current.context?.expression || current.name, `${current.events.length} 个事件`, `执行：${current.outcome}`, `结果校验：${current.validation || '未执行'}`].forEach((s,i) => badges.append(tip(node('span', s),[null,help['事件数'],help[current.outcome==='ok'?'ok':current.events.some(e=>e.gap)?'gap':'error'],help['校验']][i])));
   summary.replaceChildren(badges);
+  if(current.backend==='atlas-reference')summary.append(node('p',`实现配置：${current.implementation?.title || current.profile}；额外注册：${current.implementation?.ops?.join('、') || '无'}。`,'hint'));
+  if(current.context?.variant_of)summary.append(node('p',`输入变体：${current.context.variant_axis} = ${current.context.variant_value}；参数：${JSON.stringify(current.context.parameters)}。`,'hint'));
   const inputs = node('details'); inputs.append(node('summary', '输入与采集上下文'), node('pre', JSON.stringify(current.context, null, 2))); summary.append(inputs);
   if (current.error) {
     const error = node('details'); error.append(node('summary', '查看本次运行错误'), node('pre', current.error.message, 'trace-error')); summary.append(error);
@@ -152,7 +159,7 @@ function load(packageData, source) {
   $('workbench').hidden = false; $('load-status').textContent = `${source} · ${new Set(data.cases.map(c=>c.name)).size} 种场景 / ${data.cases.length} 组运行`;
   fillCatalog(data.cases.some(c=>c.id === initial.get('case')) ? initial.get('case') : preferred?.id);
   const requestedOperator=new URLSearchParams(location.search).get('operator');
-  if(requestedOperator){$('search-scope').value='chain';$('case-search').value=requestedOperator;fillCatalog();}
+  if(requestedOperator && !initial.has('case')){$('search-scope').value='chain';$('case-search').value=requestedOperator;fillCatalog();}
   const event = initial.has('event') && current?.events.find(e=>e.id === Number(initial.get('event'))); if (event) showEvent(event);
 }
 $('case').addEventListener('change',()=>{returnTrail.length=0;renderCase();});
@@ -170,5 +177,5 @@ for(const el of document.querySelectorAll('.tree-legend span')) {
 }
 tip($('focus-error'),help['失败路径']);tip(document.querySelector('label[for="search-scope"]'),help['搜索范围']);
 installTips();
-try { const response = await fetch('./data/traces-v2.json'); if (!response.ok) throw new Error(`HTTP ${response.status}`); load(await response.json(), '内置真实运行快照'); }
+try { const response = await fetch('./data/traces.json'); if (!response.ok) throw new Error(`HTTP ${response.status}`); load(await response.json(), '内置真实运行快照'); }
 catch (error) { $('load-status').textContent = '调用链数据载入失败，请刷新重试。' + error.message; }

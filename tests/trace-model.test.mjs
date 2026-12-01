@@ -4,11 +4,31 @@ import {readFileSync} from 'node:fs';
 import {validatePackage, demands, relatedCases, matchingCases, ancestorClosure, normalizeSearch} from '../public/trace-model.mjs';
 const event = (id, parent = null, extra = {}) => ({id,parent,op:'aten::sin',key:'PrivateUse1',kind:'call',boundary:'missing',status:'error',gap:true,...extra});
 const example = events => ({format:'dispatch-atlas-trace',version:2,metadata:{torch_version:'2.13.0'},cases:[{id:'one',name:'sin',backend:'atlas-reference',profile:'foundation',policy:'strict',outcome:'error',events}]});
-const captures=JSON.parse(readFileSync(new URL('../public/data/traces-v2.json',import.meta.url))).cases;
+const captures=JSON.parse(readFileSync(new URL('../public/data/traces.json',import.meta.url))).cases;
+test('implementation stages expose the next gap then complete linear-relu',()=>{
+  const find=profile=>captures.find(c=>c.name==='linear-relu'&&c.backend==='atlas-reference'&&c.profile===profile&&c.policy==='strict');
+  assert(find('foundation').events.some(e=>e.op==='aten::mm.out'&&e.gap));
+  assert(find('mm-out').events.some(e=>e.op==='aten::relu'&&e.gap));
+  assert.equal(find('mm-relu').validation,'cpu-reference-passed');
+  assert(relatedCases(captures,find('mm-out')).some(l=>l.case.id===find('mm-relu').id));
+});
+test('input variants pair the same layout and dtype across CPU and reference backend',()=>{
+  const variants=captures.filter(c=>c.context.variant_of && c.backend==='cpu');
+  assert(variants.length>=20);
+  assert(new Set(variants.flatMap(c=>c.context.inputs.map(t=>t.dtype))).size>=6);
+  for(const cpu of variants) {
+    assert.equal(cpu.validation,'cpu-reference-passed');
+    const ref=captures.find(c=>c.name===cpu.name&&c.backend==='atlas-reference'&&c.profile==='foundation'&&c.policy==='strict');
+    const inputs=c=>c.context.inputs.map(({device,...input})=>input);
+    assert.deepEqual(inputs(cpu),inputs(ref),cpu.name);
+    assert(relatedCases(captures,cpu).some(l=>l.case.id===ref.id));
+    assert(relatedCases(captures,cpu).some(l=>l.case.name===cpu.context.variant_of));
+  }
+});
 test('related navigation uses recorded counterparts and explicit input variants',()=>{
   const current=captures.find(c=>c.id==='atlas-reference-foundation-strict-add');
   const links=relatedCases(captures,current);
-  assert.deepEqual(links.map(l=>l.case.id).sort(),[
+  assert.deepEqual(links.filter(l=>!l.case.context?.variant_of).map(l=>l.case.id).sort(),[
     'cpu-foundation-strict-add','atlas-reference-add-out-strict-add',
     'atlas-reference-foundation-strict-add-broadcast','atlas-reference-foundation-strict-add-scalar'
   ].sort());
@@ -17,7 +37,7 @@ test('related navigation uses recorded counterparts and explicit input variants'
   assert.equal(relatedCases([incompatible],current).length,0);
   for(const c of captures) for(const link of relatedCases(captures,c)) {
     assert.notEqual(link.case.id,c.id);
-    assert.ok(relatedCases(captures,link.case).some(back=>back.case.id===c.id) || c.profile==='add-out' || c.policy==='explore');
+    assert.ok(relatedCases(captures,link.case).some(back=>back.case.id===c.id) || c.profile!=='foundation' || c.policy==='explore');
   }
 });
 test('fallback and noncontiguous variants retain their configuration context',()=>{

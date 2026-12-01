@@ -1,10 +1,21 @@
-# Dispatcher 追踪与 PrivateUse1 参考后端
+# Dispatcher 追踪与参考后端
 
-V2 从固定 `v2.13.0` 源码构建独立的 CPU PyTorch，在 `Dispatcher::call`、`redispatch`、`callBoxed`、`redispatchBoxed` 和 `callBoxedForDispatchKey` 记录 enter / selected / exit。安装在专用环境中，不替换业务环境的 torch。
+本文介绍调用链数据的构建、采集与验证。网站使用固定 PyTorch 2.13.0 的真实运行快照；当前数据规模见[项目 README](../README.md#数据来源与覆盖范围)。
 
-## 构建（Linux / WSL，Python 3.12）
+## 采集原理
 
-需要 C++ 编译器、Git、足够的内存和磁盘空间。首次构建较慢，后续复用构建目录。
+在独立 CPU PyTorch 构建的 `Dispatcher::call`、`redispatch`、`callBoxed`、`redispatchBoxed` 和 `callBoxedForDispatchKey` 边界记录 enter / selected / exit，按线程恢复事件嵌套。
+
+- enter 记录算子、keyset、TLS 与父事件。
+- selected 表示查找返回成功，不保证实现执行成功。
+- exit 记录正常完成或异常传播。
+- 采集后关联同一子进程的注册表，得到有效入口来源；原始注册表不进入公开快照。
+
+它不会记录绕过 Dispatcher 的直接 C++ 调用或设备内核内部，也不能用于性能比较。CPU 注册信息页使用独立快照，不应与追踪构建混作同一次运行证据。
+
+## 构建环境
+
+使用 Linux / WSL、Python 3.12、C++ 编译器和独立构建目录，不替换业务环境中的 torch。
 
 ```bash
 export ATLAS_BUILD_ROOT="$HOME/workspaces/dispatch-atlas-build"
@@ -17,36 +28,58 @@ git -C "$ATLAS_BUILD_ROOT/pytorch" submodule update --init --recursive --depth 1
 bash scripts/build_trace.sh
 ```
 
-构建关闭 CUDA、ROCm、分布式及多种 CPU 加速库，不能把它的路径等同于任意官方 wheel。`atlas-build.json` 绑定上游 commit 和插桩指纹。补丁仅用于诊断，会增加运行开销，不能用追踪结果作性能比较。
+构建关闭 CUDA、ROCm、分布式及多种 CPU 加速库，因此执行路径不等同于任意官方 wheel。`atlas-build.json` 记录实际构建的上游 commit、事件格式和插桩指纹。复用已构建环境时保留真实构建指纹，不以修改后的源文件哈希冒充重新构建。
 
-## 采集内置案例
+## 运行配置
+
+`reference_backend.cpp` 使用 PrivateUse1 标记的主机内存，提供分配、拷贝及少量视图基础设施。额外计算配置定义在 [profiles.json](profiles.json)，采集器检查额外入口确已注册，并将配置名称及注册清单写入每组运行。
+
+| 配置 | 基础注册之外的实现 | 用途 |
+| --- | --- | --- |
+| foundation | 无 | 定位初始缺口 |
+| add-out | add.out | 观察加法及输入变体 |
+| mm-out | mm.out | 穿过矩阵乘法，继续观察线性层下游 |
+| mm-relu | mm.out、relu、clamp_min.out | 观察线性层接 ReLU 的完整路径 |
+| mul-out | mul.out | 继续探索乘法、外积与注意力路径 |
+| cat-out | cat.out | 观察 cat、stack、hstack、vstack 的下层复用 |
+
+`strict` 不启用全局后端 fallback。`explore` 安装受限回退处理器，仅允许 `sin.out` 与 `mm.out` 进入 CPU fallback，其他入口明确拒绝。这不是任意算子的通用 CPU 执行模式。
+
+额外计算实现主要通过 CPU 主机别名完成，不能当作硬件原生支持证据。ReLU 示例继续调用后端 `clamp_min`。输出拷贝要求目标已有正确尺寸，尚不支持任意 resize；基础 view 实现中绕过 Dispatcher 的直接 C++ 调用不会出现在树中。
+
+## 输入条件与校验
+
+常规案例使用确定性的 arange / ones 输入。输入变体由 `scripts/trace_variants.py` 单独定义，在采集前准备输入与设备传输，涵盖浮点及整数 dtype、零维张量、空张量、广播、转置、步长切片、零步长视图和归约参数。
+
+每组运行记录 shape、stride、dtype、device、layout、storage offset 和连续性；变体还记录所属 API、变化轴与调用参数。实际运行与 CPU 期望值使用独立输入存储，变体通过同一输入工厂保持对应布局，避免原地修改污染校验。
+
+采集区域仅包含指定表达式。对于常规案例，表达式中的索引、转换等准备操作也会被记录，因此缺口可能发生在目标算子之前。外部设备分配、输入传输及结果校验在区域外，调用树不是后端启动所需全部注册的清单。
+
+## 采集内置场景
 
 在项目根目录运行：
 
 ```bash
 "$ATLAS_BUILD_ROOT/venv/bin/python" scripts/collect_traces.py --suite \
   --build-manifest "$ATLAS_BUILD_ROOT/atlas-build.json"
+node scripts/coverage.mjs
+npm run verify
 ```
 
-每个案例运行在独立子进程，初始化和结果校验位于采集区域外。输出 `public/data/traces-v2.json`，网站首页即调用链工作台，旧 `traces.html` 入口保留。成功案例会将结果转回 CPU 与期望值比较。采集失败不会用人工示例替代真实数据。
+每组配置在独立子进程中运行，默认三个采集进程并行，`--jobs 1` 可串行执行。输出为 `public/data/traces.json`。成功结果转回 CPU 与独立参考值比较；失败保留实际事件与简短错误，不以人工数据替代。
 
-最新扩充 40 种场景，包括 gather、scatter、index_add、embedding、meshgrid、矩阵乘加、门控及其他激活、归约、交叉熵与残差组合。每种均有 CPU 和 PrivateUse1 严格模式的真实采集；输入转换和索引准备若写在表达式中，也会出现在调用树里，因此失败可能先发生在这些准备算子。
+仅采集一个配置用于调试：
 
-内置 170 种场景、346 组运行、3,223 个事件：视图与拷贝、切片与拼接、逐元素计算、比较逻辑、归约归一化、排序、创建转换、原地与输出操作、矩阵运算、卷积池化、上采样、注意力及损失函数。170 组 CPU 基线与 170 组严格模式参考后端逐场景对应，另有 4 组增加 add.out 实现后的案例和 2 组显式回退案例。记录输入 shape、stride、dtype、device 和执行模式；不涵盖训练、稀疏、量化、编译模式或所有输入分支。
+```bash
+"$ATLAS_BUILD_ROOT/venv/bin/python" scripts/collect_traces.py \
+  --case linear-relu --profile mm-out \
+  --build-manifest "$ATLAS_BUILD_ROOT/atlas-build.json" \
+  --output ./linear-relu-trace.json
+```
 
-205 组运行通过独立 CPU 结果校验，139 组展示实际 lookup 缺口，2 组卷积案例到达已注册的 `convolution_overrideable` 占位实现后明确抛错。后者不能标成无注册。原地操作的 CPU 期望值使用独立输入副本，避免实际结果与期望值共享存储导致误判。每个子进程独立采集；`--jobs 1` 可禁用默认的三进程并行采集。
+单案例文件用于本地分析，不能替换网站要求的完整内置场景集。网站不提供追踪包导入。
 
-## 参考后端
-
-`reference_backend.cpp` 使用 PrivateUse1 标记的主机内存，实现分配、拷贝和少量 view 操作。它独立于 torch_dfu，不代表真实硬件支持。CPU fallback 所需的 `_copy_from_and_resize` 仅支持目标已具有正确尺寸的案例，尺寸改变会明确拒绝。
-
-- `foundation / strict`：基础注册，没有全局后端 fallback；遇到未实现的实际分发入口时停止。
-- `add-out / strict`：增加 `add.out` 的演示实现，其内部使用 CPU 主机别名计算；用于观察 structured delegate 路径如何改变。
-- `foundation / explore`：只允许 `sin.out` 和 `mm.out` 进入 CPU fallback；其他入口明确报错。不能把 fallback 内部 CPU 工作计作 PrivateUse1 必须实现的算子。
-
-view 操作通过直接 C++ 调用复用元数据实现；这些没有经过 Dispatcher 的内部调用不出现在调用树里。输入准备时的分配/拷贝依赖也不在内置案例的采集区域内，因此报告不等于后端启动所需全部注册。
-
-## 采集自己的脚本
+## 采集外部后端脚本
 
 ```bash
 "$ATLAS_BUILD_ROOT/venv/bin/python" scripts/collect_traces.py \
@@ -55,30 +88,33 @@ view 操作通过直接 C++ 调用复用元数据实现；这些没有经过 Dis
   --output ./my-trace.json
 ```
 
-脚本需要自行创建/迁移目标设备张量；`--device` 不会重写脚本。外部后端扩展需要针对这个插桩环境构建并可导入。strict/explore 只控制内置参考后端，外部后端使用自己的注册及 fallback 策略。本地脚本具有普通 Python 程序的执行权限，只运行可信代码。
+脚本自行创建或迁移目标张量；`--device` 不重写脚本。扩展必须针对插桩环境构建，外部后端使用自己的注册与回退策略，其 fallback 不自动标成 CPU fallback。脚本以普通 Python 权限执行，只运行可信脚本。
 
-导出结果保留为本地分析文件，网站不再提供文件导入。站点维护者通过审核、脱敏、校验及提交快照来更新内置目录。外部后端的 backend fallback 不会自动标成 CPU fallback。
+## 数据格式与证据边界
 
-## 如何理解证据
+包标识为 `format=dispatch-atlas-trace`、`version=2`；注册信息快照使用 `metadata.format_version=1`。这些数字是序列化协议版本，不是网站产品版本，不应为清理文案而改写。PyTorch 的 `v2.13.0` 则是上游 Git 标签。
 
-- **事件**证明本次运行进入了特定 Dispatcher 边界，包含 op 重载、keyset、TLS、父事件及完成状态。
-- **selected**证明 kernel lookup 返回成功；不证明 kernel 最终执行成功。
-- **注册来源**依据该子进程采集后的注册表关联，不是独立采集的函数指针；运行中动态更改注册不在支持范围内。
-- **缺口**只表示此次运行在 PrivateUse1 lookup 失败。已选择 kernel 后抛出的错误保留在树中，但不会误报为没有注册。
-- **关联调用链**只展示已采集的 CPU / PrivateUse1 对应路径、补充 add.out 前后、严格 / 允许回退策略，以及明确配置的输入变体。点击切换主调用树；“返回上一条调用链”恢复原案例、选中事件和目录筛选。跨筛选跳转会清空不兼容的目录条件。手动选案例或重新搜索会开始新的探索；刷新不保留返回记录。CPU 路径不代表 PrivateUse1 实现要求。
-- 一个案例修复后应重新采集；提前失败之后的依赖未知。未出现某算子不代表它不需要实现。
-- 默认只处理同一进程中的事件嵌套。多线程各自保留父子关系，不推断跨线程因果；多进程、跨进程异步任务不是完整追踪范围。
+`metadata` 保存实际构建来源，`cases` 保存运行配置、输入、结果及事件，`demands` 是事件摘要。事件编号仅在案例内有效，父事件必须先出现；线程标识匿名化，不推断跨线程或跨进程因果关系。当前前端上限为 500 组运行、100,000 个事件、256 层嵌套。
 
-## 数据格式
+- 缺口意味着实际 lookup 未成功；已选中入口后的异常不能归为缺少注册。
+- Composite 或直接注册存在，不意味着所有输入可执行。
+- 多个 error 节点可能是同一个子调用异常的向上传播。
+- 修复一个缺口后必须重新采集，不能推断原运行提前失败后的路径。
+- 内置案例仅覆盖 eager / no_grad / dense strided，不覆盖训练、稀疏、量化、编译或任意输入。
+- 注册来源依据采集后快照关联，不支持运行中动态更改注册的精确追踪。
 
-包标识 `format=dispatch-atlas-trace`、`version=2`。`metadata` 保存构建指纹和范围，`cases` 保存运行条件、结果及事件。事件 ID 仅在案例内唯一，parent 为 null 表示根节点。`demands` 是可重算的摘要，网页从事件重新计算。
+## 数据维护与发布检查
 
-## 发布数据的隐私处理
+`trace_privacy.py` 移除原始运行注册表、完整构建配置、Python 堆栈和进程标识，来源位置保留源码相对路径。自定义表达式、业务名称及主动写入的数据仍需人工审核。
 
-导出器在写入最终 JSON 前删除原始注册表、Python 堆栈、完整编译配置及进程 ID，线程标识替换为案例内的匿名编号。注册来源仅保留 `[source]/aten/...` 等源码相对位置，机器绝对路径替换为 `[local-path]`。错误只保留简短首行。采集中的原始注册信息仅在本地临时子进程目录里用于关联分析。
+```bash
+python -m unittest discover -s tests -p 'test_*.py'
+npm test
+node scripts/coverage.mjs
+npm run verify
+npm run build
+```
 
-`trace_privacy.py` 同时支持清理现存 JSON 和 gzip 快照；v1 导出器也会对路径脱敏。CI 会解压并检查全部公开数据，防止这些路径重新进入网站。自定义脚本的表达式、业务名称或主动写入的数据仍需在公开分享前自行检查。
+检查覆盖采集计划与公开案例对应关系、配置注册清单、源码指纹、事件完整性、CPU 数值校验、脱敏、关联导航和 README 数据统计。构建会清理经路径确认的 dist 目录，避免改名后的旧文件混入发布产物。
 
-网页不提供运行注册表原文或本地文件导入。调用树支持场景/后端筛选、保留祖先的节点查找、失败路径定位和事件直达链接。“案例入口”匹配名称与脚本表达式；“链内算子”只匹配真实事件。完整词匹配优先；无完整词结果时支持至少三个字符的前缀查询。搜索变化会明确选择首个相关结果，空结果禁用选择框。
-
-内置数据校验上限为 500 个案例、100,000 个事件和 256 层深度。原始 JSONL 的有效未完成前缀可解析为 `incomplete`；损坏的嵌套、孤立退出和重复选择会拒绝，发布快照不允许未完成事件。
+项目原创部分遵循 [GPL-3.0-only](../LICENSE)，第三方内容遵循各自声明，详见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。

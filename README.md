@@ -41,15 +41,19 @@
 
 仓库随附可直接浏览的数据，无需先执行采集：
 
+<!-- coverage:start -->
 | 数据 | 内容 |
 | --- | --- |
-| Dispatcher 运行快照 | 170 种场景、346 组运行、3,223 个事件 |
-| 运行配置 | 170 组 CPU 基线、170 组 PrivateUse1 严格模式、4 组补充 `add.out` 的运行、2 组允许 CPU 回退的运行 |
-| 运行结果 | 205 组通过 CPU 结果校验、139 组观察到查找缺口、2 组到达卷积占位实现后抛错 |
+| Dispatcher 运行快照 | 192 种场景、416 组运行、3,778 个事件 |
+| 运行配置 | 192 组 CPU 基线、192 组基础严格模式、30 组补充实现、2 组受限 CPU 回退 |
+| 运行结果 | 253 组通过 CPU 结果校验、161 组观察到查找缺口、2 组实现执行报错 |
 | 算子信息快照 | 3,110 个 ATen 重载、385 条 structured delegate 声明 |
 | 辅助 CPU Profiler 数据 | 8 个执行案例的事件树 |
+<!-- coverage:end -->
 
 场景涵盖视图与拷贝、索引与散射、逐元素运算、归约归一化、矩阵运算、激活、卷积池化、上采样、注意力、损失函数和组合脚本。
+
+输入条件变体覆盖多种 dtype、零维与空张量、广播、非连续输入和归约维度。实现配置包括加法、矩阵乘法、矩阵乘法接 ReLU、乘法与拼接；同一脚本可沿基础注册、补充实现后的新缺口及成功运行逐步探索，详情见 [配置与采集说明](trace/README.md#运行配置)。
 
 调用链来自固定源码构建中的 Dispatcher 插桩。PrivateUse1 参考后端使用主机内存和少量基础实现，用于展示接入机制；它不是硬件后端。算子信息页来自独立 CPU 注册快照，两种数据各自保留构建来源，不能视为同一次运行的证据。
 
@@ -81,6 +85,8 @@ npm run dev
 
 ## 更新数据
 
+统计表由 `node scripts/coverage.mjs` 从快照生成，CI 会检查文档与数据一致。
+
 ### 采集 Dispatcher 调用链
 
 需要独立的 Linux / WSL、Python 3.12 和固定版本的插桩 PyTorch 构建。构建环境、参考后端配置、内置场景和自定义脚本的采集方法见 [追踪与数据采集文档](trace/README.md)。
@@ -99,7 +105,7 @@ python -m pip install -r requirements-export.txt
 python scripts/export_snapshot.py --with-traces --output ./snapshot-output
 ```
 
-导出器读取 schema、直接注册、有效分发表和配套 `native_functions.yaml`；`--with-traces` 同时采集辅助 CPU Profiler 案例。它不会生成 Dispatcher 插桩调用链，也不会执行全量算子。检查暂存输出后，再更新 `public/data/` 中对应文件，保留独立采集的 `traces-v2.json`。
+导出器读取 schema、直接注册、有效分发表和配套 `native_functions.yaml`；`--with-traces` 同时采集辅助 CPU Profiler 案例。它不会生成 Dispatcher 插桩调用链，也不会执行全量算子。检查暂存输出后，再更新 `public/data/` 中对应文件，保留独立采集的 `traces.json`。
 
 数据格式和解析逻辑绑定 PyTorch 2.13.0，使用内部诊断 API；升级版本需要重新检查解析规则，不能只替换版本号。
 
@@ -114,12 +120,14 @@ public/
   operators.html               # API 签名与算子信息页
   app.mjs, model.mjs, schema.mjs
   data/
-    traces-v2.json             # Dispatcher 真实运行快照
+    traces.json             # Dispatcher 真实运行快照
     index.json, ops/*.json.gz  # 算子目录与完整记录
     scenarios.json            # 辅助 CPU Profiler 数据
 scripts/
   collect_traces.py            # 隔离子进程采集调用链
-  trace_scenarios*.py          # 内置场景与输入定义
+  trace_scenarios*.py          # 内置脚本场景
+  trace_variants.py            # 独立输入工厂与条件变体
+  coverage.mjs                # 从数据生成 README 统计
   trace_model.py, trace_privacy.py
   export_snapshot.py, snapshot_model.py
   build_trace.sh, patch_torch.py
